@@ -60,6 +60,20 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Deep scan** — nmap NSE scripts extract SSL certificates, TLS cipher suites, HTTP server headers and page titles, SMB security negotiation details
 - **Per-device on-demand** — trigger a port scan from the Devices page for any host
 
+### Nmap (admin)
+- **Scan types**:
+  - discovery: host discovery sweep, traceroute
+  - ports: quick ports, top 1000 + versions, all 65535 TCP ports, top UDP ports
+  - deeper looks: services with default scripts, OS detection, TLS / certificate audit, web servers, Windows / SMB
+  - security: known-vulnerability scripts, firewall (ACK) check
+  - custom
+- **Options**: ports, speed (T2–T5), assume hosts are up (`-Pn`), and advanced nmap options. Advanced options that write or read files or pick random internet targets are refused, as is the `dos` script category. A preview shows the exact command.
+- **Live output** while the scan runs, and a **Stop** button
+- **Results**: hosts with hostnames, MAC/vendor, OS guesses, ports with versions and script output, and traceroute hops
+- **Changes since the last run** of the same scan: new or vanished hosts, ports opened or closed, service versions changed
+- **Add to Devices**: discovered hosts go straight onto the Devices page
+- **History** of the last 200 scans, with the raw nmap XML to download
+
 ### External Scanning
 - **Public IP detection** — fetch the server's external IP
 - **Port probe** — socket-based scan of 20 common ports (FTP, SSH, HTTP, HTTPS, RDP, VNC, MySQL, etc.) against any external host

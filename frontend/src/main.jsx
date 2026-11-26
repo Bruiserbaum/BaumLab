@@ -30,6 +30,7 @@ import PortainerPage from './pages/PortainerPage'
 import MailRelayPage from './pages/MailRelayPage'
 import RacksPage from './pages/racks/RacksPage'
 import StacksPage from './pages/StacksPage'
+import NmapPage from './pages/NmapPage'
 import './styles.css'
 
 function App() {
@@ -95,6 +96,7 @@ function App() {
           <NavLink to="/external-scan">External Scan</NavLink>
           <NavLink to="/target-scan">Target Scan</NavLink>
           <NavLink to="/vuln-scan">Vuln Scan</NavLink>
+          {isAdmin && <NavLink to="/nmap">Nmap</NavLink>}
           <NavLink to="/certificates">Certificates</NavLink>
 
           <div className="nav-section">Tools</div>
@@ -157,6 +159,7 @@ function App() {
             <Route path="/target-scan" element={<TargetScanPage />} />
             <Route path="/unifi" element={<UniFiPage />} />
             <Route path="/vuln-scan" element={<VulnScanPage />} />
+            <Route path="/nmap" element={<NmapPage />} />
             <Route path="/syslog" element={<SyslogPage />} />
             <Route path="/portainer" element={<PortainerPage />} />
             <Route path="/stacks" element={<StacksPage />} />

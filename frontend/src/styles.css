@@ -10,6 +10,15 @@
   --yellow: #d29922;
 }
 
+/* Dark scrollbars everywhere (sidebar, content, tables, modals) — the browser default was a white bar */
+:root { color-scheme: dark; }
+* { scrollbar-width: thin; scrollbar-color: #30363d transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #30363d; border-radius: 6px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: #484f58; }
+::-webkit-scrollbar-corner { background: transparent; }
+
 .layout {
   display: flex;
   height: 100vh;

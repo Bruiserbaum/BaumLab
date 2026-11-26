@@ -20,17 +20,17 @@ from .routers import backups as backups_router, alerts as alerts_router, recover
 from .routers import certs as certs_router, dashboard as dashboard_router
 from .routers import icons as icons_router, launchpad as launchpad_router, terminal as terminal_router
 from .routers import system as system_router, mail_relay as mail_relay_router, racks as racks_router
-from .routers import portainer_stacks as portainer_stacks_router, ssh_backups as ssh_backups_router
+from .routers import portainer_stacks as portainer_stacks_router, ssh_backups as ssh_backups_router, nmap as nmap_router
 from .services import git_sync, updater, repo_tracker, backup_schedule, alerts, certs, integrity, log_collector, openvas_setup
 from .services import mail_relay
-from .services import ssh_profiles
+from .services import ssh_profiles, nmap_runner
 from .services.syslog_listener import trim as trim_syslog
 from .services.config_service import read_config
 from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.18.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.19.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -65,32 +65,49 @@ async def _run_monitor_checks():
     now = datetime.utcnow()
     pending_alerts = []
     threshold = alerts.monitor_failures()
+
+    # 1. Which targets are due — a short read, no transaction left open
     with Session(engine) as session:
-        targets = session.exec(
-            select(MonitorTarget).where(MonitorTarget.enabled == True)
-        ).all()
-        for target in targets:
-            # Check last result to see if interval has elapsed
+        due = []
+        for target in session.exec(select(MonitorTarget).where(MonitorTarget.enabled == True)).all():  # noqa: E712
             last = session.exec(
-                select(MonitorResult)
+                select(MonitorResult.checked_at)
                 .where(MonitorResult.target_id == target.id)
                 .order_by(MonitorResult.checked_at.desc())
                 .limit(1)
             ).first()
-            if last:
-                elapsed = (now - last.checked_at).total_seconds()
-                if elapsed < target.interval_seconds:
-                    continue
-            result = await run_check(target.protocol, target.host, target.port)
-            row = MonitorResult(
+            if last and (now - last).total_seconds() < target.interval_seconds:
+                continue
+            due.append(target)
+        session.expunge_all()
+    if not due:
+        return
+
+    # 2. Run the checks concurrently with NO database connection held. Holding one across these
+    #    awaits kept a write lock open while other code on this event loop waited for it — a
+    #    deadlock that surfaced as "database is locked" on the Docker page.
+    sem = asyncio.Semaphore(20)
+
+    async def check(t):
+        async with sem:
+            try:
+                return await run_check(t.protocol, t.host, t.port)
+            except Exception as e:     # a broken check must not drop the others' results
+                return {"is_up": False, "error": f"check crashed: {e}"}
+
+    results = await asyncio.gather(*(check(t) for t in due))
+
+    # 3. One short write
+    with Session(engine) as session:
+        for target, result in zip(due, results):
+            session.add(MonitorResult(
                 target_id=target.id,
                 checked_at=now,
                 is_up=result["is_up"],
                 latency_ms=result.get("latency_ms"),
                 status_code=result.get("status_code"),
                 error=result.get("error"),
-            )
-            session.add(row)
+            ))
             pending_alerts += _monitor_transition(session, target, result, threshold, now)
         session.commit()
     # Send after committing, off the event loop (delivery is blocking network I/O)
@@ -156,6 +173,7 @@ async def lifespan(app: FastAPI):
     create_db_and_tables()
     migrate_db()
     ssh_profiles.seed()              # built-in machine-backup profiles (nginx, WordPress…)
+    nmap_runner.recover_interrupted()  # scans cut off by a restart
     _seed_admin()
     scheduler.add_job(_run_monitor_checks, "interval", seconds=30, id="monitor_checks")
     # Check scheduled vuln scans every 6 hours
@@ -285,6 +303,7 @@ app.include_router(mail_relay_router.router)
 app.include_router(racks_router.router)
 app.include_router(portainer_stacks_router.router)
 app.include_router(ssh_backups_router.router)
+app.include_router(nmap_router.router)
 
 
 @app.get("/api/health")
