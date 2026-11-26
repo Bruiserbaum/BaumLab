@@ -47,6 +47,8 @@ services:
       - AUTHENTIK_PROXY_SECRET=${AUTHENTIK_PROXY_SECRET:-}
       # Credential vault encryption key (falls back to SECRET_KEY). Back it up — losing it loses the vault.
       - VAULT_KEY=${VAULT_KEY:-}
+      # Other sites allowed full API access from a browser (comma-separated); empty = plain GETs only
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
       # Authentik SSO (OIDC) — uncomment and fill in .env to enable
       # - OIDC_ENABLED=${OIDC_ENABLED:-false}
       # - OIDC_ISSUER=${OIDC_ISSUER}

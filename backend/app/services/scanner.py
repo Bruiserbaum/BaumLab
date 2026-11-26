@@ -3,11 +3,35 @@ Network scanner — discovers devices on the LAN using nmap + ARP.
 Requires NET_RAW capability (or host networking) in Docker.
 """
 import json
+import re
 import subprocess
 from datetime import datetime
 from typing import Optional
 
 import nmap
+
+from .nmap_runner import NmapError, parse_targets
+
+# Longest any single scan from these helpers may run before nmap is killed
+SCAN_TIMEOUT = 15 * 60
+_PORTS_RE = re.compile(r"^[0-9TUSP:,\-]{1,2000}$")
+
+
+def check_targets(raw: str) -> str:
+    """Validated target list for nmap. python-nmap shlex-splits `hosts` into separate
+    arguments, so an unchecked "10.0.0.1 -oN /app/x" would smuggle options (even file
+    writes) into the command line. Raises ValueError with a readable reason."""
+    try:
+        return " ".join(parse_targets(raw))
+    except NmapError as e:
+        raise ValueError(str(e)) from None
+
+
+def check_ports(raw: str) -> str:
+    raw = (raw or "").replace(" ", "")
+    if not _PORTS_RE.match(raw) or raw.startswith("-"):
+        raise ValueError(f"'{raw}' isn't a port list (e.g. 22,80,443 or 1-1024)")
+    return raw
 
 
 def scan_network(cidr: str) -> list[dict]:
@@ -16,10 +40,11 @@ def scan_network(cidr: str) -> list[dict]:
     Returns a list of device dicts ready to upsert into the DB.
     Example cidr: "192.168.1.0/24"
     """
+    cidr = check_targets(cidr)
     nm = nmap.PortScanner()
     # -sn = ping scan (host discovery only, no port scan)
     # -O requires an active port scan type and cannot be combined with -sn
-    nm.scan(hosts=cidr, arguments="-sn")
+    nm.scan(hosts=cidr, arguments="-sn", timeout=SCAN_TIMEOUT)
 
     devices = []
     for host in nm.all_hosts():
@@ -47,8 +72,9 @@ def scan_network(cidr: str) -> list[dict]:
 
 def scan_ports(ip: str, port_range: str = "22,80,443,8080,8443,5000,9000") -> list[int]:
     """Quick TCP connect scan on common ports."""
+    ip, port_range = check_targets(ip), check_ports(port_range)
     nm = nmap.PortScanner()
-    nm.scan(hosts=ip, ports=port_range, arguments="-T4")
+    nm.scan(hosts=ip, ports=port_range, arguments="-T4", timeout=SCAN_TIMEOUT)
     open_ports = []
     if ip in nm.all_hosts():
         tcp = nm[ip].get("tcp", {})
@@ -62,6 +88,7 @@ def advanced_scan(ip: str, ports: str) -> dict:
     SSL/TLS ciphers, certificate info, SMB negotiation, HTTP headers, and
     service banners.  Returns a structured dict ready for the API response.
     """
+    ip, ports = check_targets(ip), check_ports(ports)
     nm = nmap.PortScanner()
     scripts = ",".join([
         "banner",
@@ -72,7 +99,7 @@ def advanced_scan(ip: str, ports: str) -> dict:
         "smb-security-mode",
         "smb2-security-mode",
     ])
-    nm.scan(hosts=ip, ports=ports, arguments=f"-sV -T4 --script={scripts}")
+    nm.scan(hosts=ip, ports=ports, arguments=f"-sV -T4 --script={scripts}", timeout=SCAN_TIMEOUT)
 
     if ip not in nm.all_hosts():
         return {"target": ip, "hostname": "", "os_guess": None, "ports": [], "error": "Host did not respond"}

@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, BackgroundTasks
+from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException
 from sqlmodel import Session, select
 from datetime import datetime, timezone
 from ..models.device import Device
-from ..services.scanner import scan_network, scan_ports, guess_device_type
+from ..services.scanner import scan_network, scan_ports, guess_device_type, check_targets, check_ports
 from ..database import get_session, engine
 from ..services.auth import get_current_user
 from ..services import alerts
@@ -103,6 +103,11 @@ def trigger_scan(cidr: str, background_tasks: BackgroundTasks):
     """Kick off a background network scan for the given CIDR (e.g. 192.168.1.0/24)."""
     if _scan_state["running"]:
         return {"status": "already_running", "cidr": _scan_state["cidr"]}
+    try:
+        cidr = check_targets(cidr)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    _scan_state["running"] = True     # claim it now, so a double-click can't start two scans
     background_tasks.add_task(_upsert_devices, cidr)
     return {"status": "scan_started", "cidr": cidr}
 
@@ -113,9 +118,11 @@ def trigger_port_scan(device_id: int, port_range: str = "22-443", session: Sessi
     import json
     device = session.get(Device, device_id)
     if not device:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Device not found")
-    ports = scan_ports(device.ip, port_range)
+    try:
+        ports = scan_ports(device.ip, port_range)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     device.open_ports = json.dumps(ports)
     device.device_type = guess_device_type(
         device.vendor or "", ports, device.os_guess or ""

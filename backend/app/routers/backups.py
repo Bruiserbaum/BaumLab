@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import subprocess
@@ -574,7 +575,7 @@ async def import_baumlabbackup(file: UploadFile = File(...), secret_key: str = F
     if len(data) > 200 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Database file too large")
     try:
-        result = backup_import.import_legacy(data, secret_key)
+        result = await asyncio.to_thread(backup_import.import_legacy, data, secret_key)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return result

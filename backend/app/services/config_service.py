@@ -1,10 +1,12 @@
 """
 Config read/write with Fernet encryption for sensitive fields.
-Uses the same SECRET_KEY as JWT — already required at deployment.
+The key is derived from SECRET_KEY (required at deployment).
 """
 import base64
 import hashlib
 import os
+import tempfile
+import threading
 from pathlib import Path
 
 import yaml
@@ -42,8 +44,42 @@ def read_config() -> dict:
         return yaml.safe_load(f) or {}
 
 
+_write_lock = threading.Lock()
+
+
 def write_config(data: dict):
+    """Write atomically (temp file + rename) so a crash or full disk mid-write can't leave a
+    truncated config.yaml — it holds every integration's credentials. Owner-only permissions."""
     path = Path(CONFIG_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        yaml.dump(data, f, default_flow_style=False, allow_unicode=True)
+    text = yaml.dump(data, default_flow_style=False, allow_unicode=True)
+    with _write_lock:
+        fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".yaml", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.chmod(tmp, 0o600)
+            try:
+                os.replace(tmp, path)
+            except OSError:
+                # config.yaml bind-mounted as a single file can't be renamed over: write in place
+                with open(path, "w") as f:
+                    f.write(text)
+                os.unlink(tmp)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+
+def secure_existing_config():
+    """Tighten permissions of a config.yaml written by an older version (was world-readable)."""
+    try:
+        if os.path.exists(CONFIG_PATH) and os.stat(CONFIG_PATH).st_mode & 0o077:
+            os.chmod(CONFIG_PATH, 0o600)
+    except OSError:
+        pass

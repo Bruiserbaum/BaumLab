@@ -19,7 +19,7 @@ async def check_icmp(host: str) -> tuple[bool, Optional[float]]:
         result = await loop.run_in_executor(
             None,
             lambda: __import__("subprocess").run(
-                ["ping", "-c", "1", "-W", "2", host],
+                ["ping", "-c", "1", "-W", "2", "--", host],   # "--": a host can't be read as an option
                 capture_output=True, timeout=5
             )
         )
@@ -57,9 +57,15 @@ async def check_tcp(host: str, port: int) -> tuple[bool, Optional[float], Option
         return False, None, _reason(e, host, port)
 
 
-async def _get(url: str, timeout: float):
-    async with httpx.AsyncClient(timeout=timeout, verify=False) as client:
-        return await client.get(url)
+async def _get(url: str, timeout: float) -> httpx.Response:
+    """Status line and headers only. Reading the body would never finish on a stream (an IP
+    camera's MJPEG feed, SSE) — httpx's timeout is per read, not per request — and would pull
+    a large download into memory. wait_for caps the whole exchange."""
+    async def go():
+        async with httpx.AsyncClient(timeout=timeout, verify=False) as client:
+            async with client.stream("GET", url) as resp:
+                return resp
+    return await asyncio.wait_for(go(), timeout + 2)
 
 
 async def check_http(host: str, port: int, https: bool = False) -> tuple[bool, Optional[float], Optional[int], Optional[str]]:

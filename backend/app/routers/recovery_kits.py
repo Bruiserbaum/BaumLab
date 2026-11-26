@@ -1,4 +1,5 @@
 """Recovery kits (Backups → Recovery kits) and the recovery passphrase that encrypts their secrets."""
+import asyncio
 import json
 import re
 from datetime import datetime
@@ -323,6 +324,6 @@ async def import_vault_backup(file: UploadFile = File(...), passphrase: str = Fo
     if len(raw) > 20 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="File too large")
     try:
-        return vault_backup.restore_text(raw.decode("utf-8"), passphrase or None, user.username)
+        return await asyncio.to_thread(vault_backup.restore_text, raw.decode("utf-8"), passphrase or None, user.username)
     except (ValueError, UnicodeDecodeError, KeyError) as e:
         raise HTTPException(status_code=422, detail=str(e))

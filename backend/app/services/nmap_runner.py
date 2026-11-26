@@ -280,7 +280,13 @@ async def _run(scan_id: int, targets: list[str], args: list[str]):
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
     finally:
-        _procs.pop(scan_id, None)
+        proc = _procs.pop(scan_id, None)
+        if proc is not None and proc.returncode is None:   # failed while reading its output
+            try:
+                proc.kill()
+                await asyncio.wait_for(proc.wait(), 10)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                pass
         try:
             os.remove(xml_path)
         except OSError:

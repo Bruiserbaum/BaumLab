@@ -93,18 +93,19 @@ export default function MonitorsPage() {
     e.preventDefault()
     const body = { ...form, port: form.port ? +form.port : null,
                    external_port: form.external_port ? +form.external_port : null }
-    if (editId != null) {
-      await api(`${API}/monitors/${editId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    } else {
-      await api(`${API}/monitors/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
+    const r = await api(editId != null ? `${API}/monitors/${editId}` : `${API}/monitors/`, {
+      method: editId != null ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!r.ok) {
+      // Keep the form open with what was typed, and say what the API rejected
+      const d = await r.json().catch(() => ({}))
+      const msg = Array.isArray(d.detail)
+        ? d.detail.map(x => `${x.loc?.at(-1) ?? ''}: ${(x.msg || '').replace(/^Value error, /, '')}`).join('\n')
+        : d.detail || `HTTP ${r.status}`
+      alert(`Couldn't save the monitor:\n${msg}`)
+      return
     }
     cancelForm()
     await load()

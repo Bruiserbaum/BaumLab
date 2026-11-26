@@ -1,7 +1,28 @@
 from typing import Optional
 from datetime import datetime
 from sqlmodel import SQLModel, Field
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+
+def _clean_password(v: Optional[str]) -> Optional[str]:
+    # Login strips surrounding whitespace, so a password saved with it could never be used
+    if v is None:
+        return v
+    v = v.strip()
+    if len(v) < 8:
+        raise ValueError("Password must be at least 8 characters")
+    if len(v.encode()) > 72:
+        raise ValueError("Password must be at most 72 bytes (bcrypt ignores the rest)")
+    return v
+
+
+def _clean_username(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return v
+    v = v.strip()
+    if not 1 <= len(v) <= 64:
+        raise ValueError("Username must be 1–64 characters")
+    return v
 
 
 class User(SQLModel, table=True):
@@ -10,7 +31,7 @@ class User(SQLModel, table=True):
     hashed_password: str
     is_admin: bool = Field(default=False)
     created_at: datetime = Field(default_factory=datetime.utcnow)
-    totp_secret: Optional[str] = Field(default=None)
+    totp_secret: Optional[str] = Field(default=None)   # encrypted (config_service); older rows plain
     totp_enabled: bool = Field(default=False)
     oidc_sub: Optional[str] = Field(default=None, index=True)
 
@@ -31,11 +52,31 @@ class UserCreate(BaseModel):
     password: str
     is_admin: bool = False
 
+    @field_validator("username")
+    @classmethod
+    def check_username(cls, v):
+        return _clean_username(v)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v):
+        return _clean_password(v)
+
 
 class UserUpdateSelf(BaseModel):
     """Fields a user can change about themselves."""
     username: Optional[str] = None
     password: Optional[str] = None
+
+    @field_validator("username")
+    @classmethod
+    def check_username(cls, v):
+        return _clean_username(v)
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v):
+        return _clean_password(v)
 
 
 class UserUpdateAdmin(UserUpdateSelf):

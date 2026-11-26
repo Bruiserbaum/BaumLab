@@ -48,7 +48,8 @@ def key_source() -> str:
 def lock_reason() -> Optional[str]:
     """Why the vault refuses to operate, or None if it is safe to use."""
     if DEFAULT_SECRET_KEY:
-        return "SECRET_KEY is still the default value, so login tokens can be forged. Set a real SECRET_KEY."
+        return ("SECRET_KEY is still the default value, which is public — anyone with a copy of the database "
+                "or a backup could decrypt the vault. Set a long random SECRET_KEY (or VAULT_KEY).")
     if HEADER_AUTH_ENABLED and not PROXY_SECRET:
         return ("Authentik header login is on without AUTHENTIK_PROXY_SECRET, so the login header can be "
                 "forged by anyone who reaches BaumLab's ports directly. Set AUTHENTIK_PROXY_SECRET.")

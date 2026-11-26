@@ -259,7 +259,7 @@ docker compose up -d
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SECRET_KEY` | — | **Required.** JWT signing key — generate with `openssl rand -hex 32` |
+| `SECRET_KEY` | — | **Required.** Signs login tokens and encrypts stored credentials — generate with `openssl rand -hex 32`. If it is unset, the default or under 16 characters, tokens are signed with a generated key (`data/.token_signing_key`) so they can't be forged, but credentials stay encrypted with the weak key and the vault stays locked |
 | `ADMIN_USERNAME` | `admin` | Initial admin username |
 | `ADMIN_PASSWORD` | — | **Required.** Initial admin password |
 | `TOKEN_EXPIRE_HOURS` | `8` | JWT token lifetime |
@@ -277,6 +277,13 @@ docker compose up -d
 | `AUTHENTIK_PROXY_SECRET` | — | Shared secret NPM must send as `X-BaumLab-Proxy-Secret`; **required with header auth** |
 | `VAULT_KEY` | *(SECRET_KEY)* | Credential vault encryption key — back it up |
 | `TZ` | `UTC` | Time zone for backup schedules, e.g. `America/New_York` |
+| `CORS_ORIGINS` | *(empty)* | Other origins (comma-separated) allowed full API access from a browser. Empty: other sites may only make plain GETs, such as reading the public status |
+
+### Security notes
+
+- **Sign-in throttling**: after 10 failed passwords for one username, or 20 from one address, within 15 minutes, further attempts get *429 Too Many Requests* until the window passes (5 wrong codes for 2FA). It is in memory, so restarting the API clears it. Behind a reverse proxy the client address comes from `X-Forwarded-For`.
+- `config.yaml` and the database are written owner-only (`0600`); `config.yaml` is replaced atomically so a crash can't truncate it. 2FA secrets are stored encrypted.
+- Scan targets and port lists are validated before nmap sees them; monitors only accept an IP address or hostname.
 
 ### `config/config.yaml`
 

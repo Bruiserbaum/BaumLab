@@ -3,6 +3,13 @@ import { useAuth, useApi } from '../auth'
 
 const blank = { username: '', password: '', is_admin: false }
 
+/** The API's reason as text — validation errors (422) arrive as a list of objects. */
+async function errorText(r) {
+  const d = await r.json().catch(() => ({}))
+  if (Array.isArray(d.detail)) return d.detail.map(x => (x.msg || '').replace(/^Value error, /, '')).join(' · ')
+  return typeof d.detail === 'string' ? d.detail : `HTTP ${r.status}`
+}
+
 export default function UsersPage() {
   const { user: me, isAdmin } = useAuth()
   const api = useApi()
@@ -35,7 +42,7 @@ export default function UsersPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(form),
     })
-    if (!r.ok) { setError((await r.json()).detail); return }
+    if (!r.ok) { setError(await errorText(r)); return }
     setForm(blank)
     setShowForm(false)
     await load()
@@ -48,7 +55,7 @@ export default function UsersPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(editData),
     })
-    if (!r.ok) { setError((await r.json()).detail); return }
+    if (!r.ok) { setError(await errorText(r)); return }
     setEditId(null)
     await load()
   }

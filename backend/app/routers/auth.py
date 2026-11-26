@@ -2,8 +2,11 @@ import base64
 import io
 import os
 import secrets
+import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 import pyotp
@@ -17,13 +20,15 @@ from sqlmodel import Session, select
 
 from ..database import get_session
 from ..models.user import User, UserPublic
+from ..services.config_service import decrypt as _decrypt, encrypt as _encrypt
 from ..services.auth import (
     verify_password,
     create_access_token,
     create_mfa_token,
     verify_mfa_token,
     get_current_user,
-    SECRET_KEY,
+    hash_password,
+    JWT_KEY,
     ALGORITHM,
     HEADER_AUTH_ENABLED,
     PROXY_SECRET,
@@ -68,6 +73,69 @@ def _get_oidc_discovery() -> dict:
     return _oidc_discovery
 
 
+# ── Brute-force throttle ──────────────────────────────────────────────────────
+# Failed attempts per client IP and per username, in a sliding window. In memory: it resets
+# on restart, which is fine for slowing down guessing. Behind the UI's nginx the client IP
+# arrives as X-Real-IP; the API port reached directly reports the peer address.
+FAIL_WINDOW = 15 * 60
+FAIL_LIMIT_IP = 20        # any usernames, from one address
+FAIL_LIMIT_USER = 10      # one username, from anywhere
+_fails: dict[str, deque] = {}
+_fails_lock = threading.Lock()
+# Checked when the username doesn't exist, so a miss takes as long as a wrong password
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
+
+
+def _client_ip(request: Request) -> str:
+    return (request.headers.get("x-real-ip") or (request.client.host if request.client else "") or "?").strip()
+
+
+def _recent(key: str, now: float) -> deque:
+    q = _fails.setdefault(key, deque())
+    while q and now - q[0] > FAIL_WINDOW:
+        q.popleft()
+    return q
+
+
+def _throttle(*keys_limits: tuple[str, int]):
+    now = time.monotonic()
+    with _fails_lock:
+        for key, limit in keys_limits:
+            q = _recent(key, now)
+            if len(q) >= limit:
+                wait = int(FAIL_WINDOW - (now - q[0])) + 1
+                raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                    detail=f"Too many failed attempts — try again in {max(1, wait // 60)} min",
+                                    headers={"Retry-After": str(wait)})
+
+
+def _record_failure(*keys: str):
+    now = time.monotonic()
+    with _fails_lock:
+        for key in keys:
+            _recent(key, now).append(now)
+        if len(_fails) > 10_000:      # don't let a spray of usernames grow this forever
+            for k in [k for k, q in _fails.items() if not q or now - q[-1] > FAIL_WINDOW]:
+                del _fails[k]
+
+
+def _clear_failures(*keys: str):
+    with _fails_lock:
+        for key in keys:
+            _fails.pop(key, None)
+
+
+def _password_ok(user, password: str) -> bool:
+    # SSO / header-login accounts have no password (""), which passlib can't even parse
+    if not user or not user.hashed_password:
+        verify_password(password, _DUMMY_HASH)
+        return False
+    try:
+        return verify_password(password, user.hashed_password)
+    except ValueError:
+        return False
+
+
 # ── Login ─────────────────────────────────────────────────────────────────────
 
 class LoginRequest(BaseModel):
@@ -76,17 +144,21 @@ class LoginRequest(BaseModel):
 
 
 @router.post("/login")
-def login(body: LoginRequest, session: Session = Depends(get_session)):
+def login(body: LoginRequest, request: Request, session: Session = Depends(get_session)):
     # Strip whitespace so copy-paste from Portainer / password managers can't break auth
     username = body.username.strip()
     password = body.password.strip()
+    ip_key, user_key = f"ip:{_client_ip(request)}", f"user:{username.lower()}"
+    _throttle((ip_key, FAIL_LIMIT_IP), (user_key, FAIL_LIMIT_USER))
 
     user = session.exec(select(User).where(User.username == username)).first()
-    if not user or not verify_password(password, user.hashed_password):
+    if not _password_ok(user, password):
+        _record_failure(ip_key, user_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
         )
+    _clear_failures(user_key)
 
     if user.totp_enabled:
         return {"mfa_required": True, "mfa_token": create_mfa_token(user.id)}
@@ -100,15 +172,20 @@ class MfaLoginRequest(BaseModel):
 
 
 @router.post("/login/mfa")
-def login_mfa(body: MfaLoginRequest, session: Session = Depends(get_session)):
+def login_mfa(body: MfaLoginRequest, request: Request, session: Session = Depends(get_session)):
     user_id = verify_mfa_token(body.mfa_token)
+    # A 6-digit code falls to guessing without a limit; the password was already right here
+    ip_key, mfa_key = f"ip:{_client_ip(request)}", f"mfa:{user_id}"
+    _throttle((ip_key, FAIL_LIMIT_IP), (mfa_key, 5))
     user = session.get(User, user_id)
     if not user or not user.totp_enabled or not user.totp_secret:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA state")
 
-    totp = pyotp.TOTP(user.totp_secret)
+    totp = pyotp.TOTP(_decrypt(user.totp_secret))
     if not totp.verify(body.code.strip(), valid_window=1):
+        _record_failure(ip_key, mfa_key)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
+    _clear_failures(mfa_key)
 
     return {"access_token": create_access_token(user.id), "token_type": "bearer"}
 
@@ -158,7 +235,7 @@ def mfa_enable(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid code — check your authenticator app and try again",
         )
-    current_user.totp_secret  = body.secret
+    current_user.totp_secret  = _encrypt(body.secret)
     current_user.totp_enabled = True
     session.add(current_user)
     session.commit()
@@ -176,7 +253,7 @@ def mfa_disable(
     session: Session = Depends(get_session),
 ):
     """Require password confirmation before disabling MFA."""
-    if not verify_password(body.password.strip(), current_user.hashed_password):
+    if not _password_ok(current_user, body.password.strip()):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Incorrect password")
     current_user.totp_secret  = None
     current_user.totp_enabled = False
@@ -225,7 +302,7 @@ def oidc_login():
     expire = datetime.utcnow() + timedelta(minutes=10)
     state = jose_jwt.encode(
         {"nonce": secrets.token_urlsafe(16), "exp": expire},
-        SECRET_KEY, algorithm=ALGORITHM,
+        JWT_KEY, algorithm=ALGORITHM,
     )
     discovery = _get_oidc_discovery()
     params = urlencode({
@@ -249,13 +326,13 @@ def oidc_callback(
     base = _OIDC_FRONTEND_URL  # e.g. "" (same origin) or "http://server:3100"
 
     if error:
-        return RedirectResponse(f"{base}/?oidc_error={error}")
+        return RedirectResponse(f"{base}/?oidc_error={quote(error[:100], safe='')}")
     if not code or not state:
         return RedirectResponse(f"{base}/?oidc_error=missing_params")
 
     # Verify CSRF state
     try:
-        jose_jwt.decode(state, SECRET_KEY, algorithms=[ALGORITHM])
+        jose_jwt.decode(state, JWT_KEY, algorithms=[ALGORITHM])
     except JWTError:
         return RedirectResponse(f"{base}/?oidc_error=invalid_state")
 
@@ -304,4 +381,5 @@ def oidc_callback(
         session.refresh(user)
 
     local_token = create_access_token(user.id)
-    return RedirectResponse(f"{base}/?token={local_token}", status_code=302)
+    # In the fragment: browsers don't send it to servers, proxies' access logs or Referer headers
+    return RedirectResponse(f"{base}/#token={local_token}", status_code=302)

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
-import { BrowserRouter, Routes, Route, NavLink } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
+import ErrorBoundary from './components/ErrorBoundary'
 import { AuthProvider, useAuth } from './auth'
 import LoginPage from './pages/LoginPage'
 import DevicesPage from './pages/DevicesPage'
@@ -141,6 +142,7 @@ function App() {
           </div>
         </nav>
         <main className="content">
+          <PageBoundary>
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/map" element={<NetworkMapPage />} />
@@ -170,10 +172,17 @@ function App() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/downloads" element={<DownloadsPage />} />
           </Routes>
+          </PageBoundary>
         </main>
       </div>
     </BrowserRouter>
   )
+}
+
+/** One page crashing shows an error in its place; navigating away clears it. */
+function PageBoundary({ children }) {
+  const { pathname } = useLocation()
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(

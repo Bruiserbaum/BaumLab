@@ -2,12 +2,14 @@ import asyncio
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from sqlmodel import Session, select
 from datetime import datetime, timedelta
 
-from .database import create_db_and_tables, migrate_db, engine
+from .database import create_db_and_tables, migrate_db, engine, DATABASE_URL
 from .models.monitor import MonitorTarget, MonitorResult
 from .models.user import User
 from .models.vuln_schedule import ScheduledVulnScan
@@ -26,12 +28,12 @@ from .services import git_sync, updater, repo_tracker, backup_schedule, alerts, 
 from .services import mail_relay
 from .services import ssh_profiles, nmap_runner
 from .services.syslog_listener import trim as trim_syslog
-from .services.config_service import read_config
+from .services.config_service import read_config, secure_existing_config
 from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.20.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.21.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -92,7 +94,10 @@ async def _run_monitor_checks():
     async def check(t):
         async with sem:
             try:
-                return await run_check(t.protocol, t.host, t.port)
+                # Hard cap per check, so one stuck target can't stall the whole round
+                return await asyncio.wait_for(run_check(t.protocol, t.host, t.port), 30)
+            except asyncio.TimeoutError:
+                return {"is_up": False, "error": "Check took longer than 30 s"}
             except Exception as e:     # a broken check must not drop the others' results
                 return {"is_up": False, "error": f"check crashed: {e}"}
 
@@ -116,8 +121,9 @@ async def _run_monitor_checks():
         await asyncio.to_thread(alerts.notify, **alert)
 
 
-async def _run_scheduled_vuln_scans():
-    """Run any vuln scans that are due based on their weekly/monthly frequency."""
+def _run_scheduled_vuln_scans():
+    """Run any vuln scans that are due based on their weekly/monthly frequency.
+    Plain def on purpose: gvmd is a blocking socket, so APScheduler runs this in its thread pool."""
     svc = openvas_setup.service()
     if svc is None:
         return  # OpenVAS not configured (or still being set up)
@@ -169,8 +175,24 @@ def _seed_admin():
         print(f"Admin user '{username}' created")
 
 
+def _int_setting(value, default: int, low: int, high: int) -> int:
+    """A number from config.yaml, clamped — a typo there must not stop the API from starting,
+    and an interval of 0 would spin the scheduler."""
+    try:
+        return min(high, max(low, int(value)))
+    except (TypeError, ValueError):
+        print(f"WARNING: ignoring invalid setting {value!r}, using {default}")
+        return default
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    secure_existing_config()        # config.yaml holds credentials: owner-only
+    for suffix in ("", "-wal", "-shm"):   # …as does the database
+        try:
+            os.chmod(DATABASE_URL.removeprefix("sqlite:///") + suffix, 0o600)
+        except (OSError, ValueError):
+            pass
     create_db_and_tables()
     migrate_db()
     ssh_profiles.seed()              # built-in machine-backup profiles (nginx, WordPress…)
@@ -186,7 +208,7 @@ async def lifespan(app: FastAPI):
     # Auto-scan if configured
     sc = read_config().get("scan", {})
     if sc.get("auto_scan") and sc.get("default_cidr"):
-        interval_min = int(sc.get("auto_scan_interval_minutes", 60))
+        interval_min = _int_setting(sc.get("auto_scan_interval_minutes", 60), 60, 5, 7 * 24 * 60)
         scheduler.add_job(
             _upsert_devices, "interval", minutes=interval_min,
             args=[sc["default_cidr"]], id="auto_scan",
@@ -198,7 +220,7 @@ async def lifespan(app: FastAPI):
     cfg = read_config()
     syslog_cfg = cfg.get("syslog", {})
     if syslog_cfg.get("enabled", True):
-        syslog_port = int(syslog_cfg.get("port", 514))
+        syslog_port = _int_setting(syslog_cfg.get("port", 514), 514, 1, 65535)
         try:
             syslog_transport, _ = await start_syslog_listener(engine, port=syslog_port)
         except Exception as e:
@@ -206,7 +228,7 @@ async def lifespan(app: FastAPI):
 
     # Portainer polling (every 60 s by default, configurable)
     # Always register the job so new connections added after startup are picked up automatically
-    poll_interval = int(cfg.get("portainer", {}).get("poll_interval_seconds", 60))
+    poll_interval = _int_setting(cfg.get("portainer", {}).get("poll_interval_seconds", 60), 60, 15, 3600)
     scheduler.add_job(_poll_all, "interval", seconds=poll_interval, id="portainer_poll")
     print(f"Portainer polling enabled every {poll_interval}s")
 
@@ -247,12 +269,38 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="BaumLab API", version="0.1.0", lifespan=lifespan)
 
+# The UI reaches the API through its own nginx (same origin), so CORS only matters for other
+# pages reading BaumLab — e.g. a dashboard embedding the public status. Allow read-only GETs
+# from anywhere, and nothing that carries a login or changes state. CORS_ORIGINS (comma-
+# separated) widens it to full access for trusted origins only.
+_cors = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors or ["*"],
+    allow_methods=["*"] if _cors else ["GET"],
+    allow_headers=["*"] if _cors else [],
 )
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    """422s carry `detail` as one readable string, like every other error. The pages show
+    `detail` as text; FastAPI's default list of objects made React throw and blank the page."""
+    errors, parts = [], []
+    for e in exc.errors():
+        loc = [str(x) for x in e.get("loc", ()) if x not in ("body", "query", "path")]
+        msg = str(e.get("msg", "Invalid value")).removeprefix("Value error, ")
+        errors.append({"loc": loc, "msg": msg, "type": e.get("type")})
+        parts.append(f"{'.'.join(loc)}: {msg}" if loc else msg)
+    return JSONResponse(status_code=422, content={"detail": "; ".join(parts) or "Invalid request", "errors": errors})
+
+
+@app.exception_handler(Exception)
+async def _unhandled_error(request: Request, exc: Exception):
+    """A bug answers with JSON the pages can show, not a bare text/plain 500. The traceback
+    still goes to the API log (Starlette re-raises after this response)."""
+    return JSONResponse(status_code=500, content={
+        "detail": f"Internal error ({type(exc).__name__}) — the API container log has the details"})
+
 
 # Calculators on the Tools page POST but change nothing, and the terminal's HTTP fallback posts every
 # keystroke — keep them out of the activity log (opening a terminal session is still logged)

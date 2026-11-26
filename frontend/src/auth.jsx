@@ -13,8 +13,10 @@ export function AuthProvider({ children }) {
 
   // Handle OIDC callback (?token=) and Authentik header auth on page load.
   useEffect(() => {
+    // SSO hands the token over in the fragment (#token=…), which never reaches a server log;
+    // ?token= is still read for an older API mid-redeploy
     const params = new URLSearchParams(window.location.search)
-    const urlToken = params.get('token')
+    const urlToken = new URLSearchParams(window.location.hash.slice(1)).get('token') || params.get('token')
 
     if (urlToken) {
       // OIDC redirect-back — validate the token then store it

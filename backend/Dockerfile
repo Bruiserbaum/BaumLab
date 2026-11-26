@@ -22,4 +22,7 @@ COPY . .
 # Build stamp shown next to the version, so you can tell which deploy is running
 RUN date -u +"%Y-%m-%dT%H:%M:%SZ" > /app/BUILD_TIME
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# One process on purpose: the scheduler, syslog/SMTP listeners and in-memory job state live in it.
+# No --reload (a dev setting: it watches /app, data folder included, and restarts mid-job).
+# Graceful shutdown is capped so open terminal sessions can't hold a redeploy up.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]

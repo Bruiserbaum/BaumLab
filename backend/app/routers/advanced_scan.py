@@ -1,8 +1,8 @@
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from datetime import datetime, timezone
 from ..services.auth import get_current_user
-from ..services.scanner import advanced_scan as _run_advanced_scan
+from ..services.scanner import advanced_scan as _run_advanced_scan, check_targets, check_ports
 
 router = APIRouter(
     prefix="/api/advanced-scan",
@@ -63,7 +63,12 @@ def get_presets():
 def start_scan(req: ScanRequest, background_tasks: BackgroundTasks):
     if _state["running"]:
         return {"status": "already_running", "target": _state["target"]}
-    background_tasks.add_task(_do_scan, req.target.strip(), req.ports.strip())
+    try:
+        target, ports = check_targets(req.target.strip()), check_ports(req.ports)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    _state["running"] = True
+    background_tasks.add_task(_do_scan, target, ports)
     return {"status": "scan_started", "target": req.target}
 
 

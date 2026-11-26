@@ -2,6 +2,7 @@
 Launchpad: link tiles built from the Services inventory plus free-standing bookmarks,
 with export / import and a one-time import from Heimdall.
 """
+import asyncio
 import base64
 import binascii
 from datetime import datetime
@@ -292,7 +293,7 @@ async def heimdall_preview(file: Optional[UploadFile] = File(None), session: Ses
     services = session.exec(select(Service).where(Service.status != "decommissioned")).all()
     db = await file.read() if file else None
     try:
-        return heimdall.preview(services, db)
+        return await asyncio.to_thread(heimdall.preview, services, db)
     except (RuntimeError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e))
 

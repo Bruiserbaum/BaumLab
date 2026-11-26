@@ -12,10 +12,47 @@ from ..database import get_session
 from ..models.user import User
 
 # ── Config ─────────────────────────────────────────────────────────────────────
+# SECRET_KEY also derives the encryption keys for stored credentials (config_service, vault),
+# so its value is used exactly as given — changing how it is read would make them undecryptable.
 SECRET_KEY = os.getenv("SECRET_KEY", "change-me-in-production")
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_HOURS = int(os.getenv("TOKEN_EXPIRE_HOURS", "8"))
 DEFAULT_SECRET_KEY = SECRET_KEY == "change-me-in-production"
+# Compose passes "SECRET_KEY=" when it is unset, which reads as "" rather than the default
+WEAK_SECRET_KEY = DEFAULT_SECRET_KEY or len(SECRET_KEY.strip()) < 16
+
+
+def _signing_key() -> str:
+    """Key that signs login tokens. A weak SECRET_KEY would let anyone forge an admin token
+    (the default is public, and "" signs as well as anything), so in that case tokens are
+    signed with a random key kept in the data folder instead. Sign-ins then survive restarts,
+    and nothing that is encrypted changes."""
+    if not WEAK_SECRET_KEY:
+        return SECRET_KEY
+    path = os.path.join(os.getenv("BAUMLAB_DATA_DIR", "data"), ".token_signing_key")
+    try:
+        with open(path) as fh:
+            key = fh.read().strip()
+        if len(key) >= 32:
+            return key
+    except OSError:
+        pass
+    import secrets as _secrets
+    key = _secrets.token_urlsafe(48)
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(key)
+    except OSError as e:
+        print(f"WARNING: could not save the token signing key ({e}) — sign-ins won't survive a restart")
+    print("WARNING: SECRET_KEY is unset, the default or under 16 characters. Login tokens are signed with a "
+          "generated key instead, but stored credentials are still encrypted with SECRET_KEY. Set a long random "
+          "SECRET_KEY (and VAULT_KEY) — see README → Credential Vault before changing it on an existing install.")
+    return key
+
+
+JWT_KEY = _signing_key()
 
 # Authentik forward-auth header login. The proxy secret proves a request really came
 # through NPM — without it, anyone who can reach the UI/API ports can forge the header.
@@ -38,19 +75,19 @@ def verify_password(plain: str, hashed: str) -> bool:
 # ── JWT helpers ────────────────────────────────────────────────────────────────
 def create_access_token(user_id: int) -> str:
     expire = datetime.utcnow() + timedelta(hours=TOKEN_EXPIRE_HOURS)
-    return jwt.encode({"sub": str(user_id), "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"sub": str(user_id), "exp": expire}, JWT_KEY, algorithm=ALGORITHM)
 
 
 def create_mfa_token(user_id: int) -> str:
     """Short-lived (5 min) token issued after password check when MFA is required."""
     expire = datetime.utcnow() + timedelta(minutes=5)
-    return jwt.encode({"mfa_pending": str(user_id), "exp": expire}, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"mfa_pending": str(user_id), "exp": expire}, JWT_KEY, algorithm=ALGORITHM)
 
 
 def verify_mfa_token(token: str) -> int:
     """Validate a pending-MFA token and return the user_id."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, JWT_KEY, algorithms=[ALGORITHM])
         user_id = payload.get("mfa_pending")
         if user_id is None:
             raise JWTError("not an mfa token")
@@ -73,7 +110,7 @@ def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, JWT_KEY, algorithms=[ALGORITHM])
         user_id: Optional[str] = payload.get("sub")
         if user_id is None:
             raise credentials_exc
@@ -92,7 +129,7 @@ _usernames: dict[int, str] = {}
 def username_from_token(token: str) -> Optional[str]:
     """Who a bearer token belongs to, for the activity log. None if the token isn't valid."""
     try:
-        user_id = int(jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])["sub"])
+        user_id = int(jwt.decode(token, JWT_KEY, algorithms=[ALGORITHM])["sub"])
     except (JWTError, KeyError, TypeError, ValueError):
         return None
     if user_id not in _usernames:
