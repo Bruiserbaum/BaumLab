@@ -13,9 +13,9 @@ import asyncio
 import re
 from datetime import datetime, timedelta
 from sqlalchemy import text
-from sqlmodel import Session
 
 from ..models.syslog import SyslogMessage
+from . import log_collector
 from .config_service import read_config
 
 # Rows kept per source; trimmed by a scheduled job (see trim) instead of on every insert.
@@ -112,12 +112,6 @@ def _parse(raw: str, source_ip: str) -> SyslogMessage:
     )
 
 
-def _store(engine, msg: SyslogMessage):
-    with Session(engine) as session:
-        session.add(msg)
-        session.commit()
-
-
 class _SyslogProtocol(asyncio.DatagramProtocol):
     def __init__(self, engine, loop: asyncio.AbstractEventLoop):
         self._engine = engine
@@ -126,9 +120,8 @@ class _SyslogProtocol(asyncio.DatagramProtocol):
     def datagram_received(self, data: bytes, addr):
         try:
             raw = data.decode("utf-8", errors="replace")
-            msg = _parse(raw, addr[0])
-            # Store in a thread executor to avoid blocking the event loop
-            self._loop.run_in_executor(None, _store, self._engine, msg)
+            # Batched, bounded writer shared with the container log collector (see log_collector.enqueue)
+            log_collector.enqueue(_parse(raw, addr[0]))
         except Exception:
             pass
 

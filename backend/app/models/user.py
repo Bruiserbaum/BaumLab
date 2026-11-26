@@ -34,6 +34,7 @@ class User(SQLModel, table=True):
     totp_secret: Optional[str] = Field(default=None)   # encrypted (config_service); older rows plain
     totp_enabled: bool = Field(default=False)
     oidc_sub: Optional[str] = Field(default=None, index=True)
+    token_version: int = Field(default=0)    # bumped to end every existing session (password change, sign out everywhere)
 
 
 class UserPublic(BaseModel):
@@ -67,6 +68,7 @@ class UserUpdateSelf(BaseModel):
     """Fields a user can change about themselves."""
     username: Optional[str] = None
     password: Optional[str] = None
+    current_password: Optional[str] = None   # required to change your own password (if you have one)
 
     @field_validator("username")
     @classmethod

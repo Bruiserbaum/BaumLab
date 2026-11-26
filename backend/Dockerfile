@@ -12,6 +12,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
+# Unbuffered output: log lines reach `docker logs` (and Syslog) as they happen, and the last
+# lines before a crash aren't lost in a buffer
+ENV PYTHONUNBUFFERED=1
+
 WORKDIR /app
 
 COPY requirements.txt .

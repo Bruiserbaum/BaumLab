@@ -11,7 +11,7 @@ async function errorText(r) {
 }
 
 export default function UsersPage() {
-  const { user: me, isAdmin } = useAuth()
+  const { user: me, isAdmin, logout } = useAuth()
   const api = useApi()
   const [users, setUsers]       = useState([])
   const [showForm, setShowForm] = useState(false)
@@ -57,7 +57,20 @@ export default function UsersPage() {
     })
     if (!r.ok) { setError(await errorText(r)); return }
     setEditId(null)
+    if (id === me?.id && editData.password) {
+      // Changing a password ends every session, this one included
+      alert('Password changed. Sign in again with the new one.')
+      logout()
+      return
+    }
     await load()
+  }
+
+  async function logoutEverywhere() {
+    if (!confirm('Sign this account out on every device and browser, including this one?')) return
+    const r = await api('/api/auth/logout-all', { method: 'POST' })
+    if (!r.ok) { setError(await errorText(r)); return }
+    logout()
   }
 
   async function deleteUser(id) {
@@ -157,9 +170,17 @@ export default function UsersPage() {
                       <>
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text-muted)' }}>
                           New password
-                          <input type="password" placeholder="leave blank to keep"
+                          <input type="password" placeholder="leave blank to keep" autoComplete="new-password"
                             onChange={e => setEditData(x => ({ ...x, password: e.target.value || undefined }))} />
                         </label>
+                        {u.id === me?.id && editData.password && (
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text-muted)' }}>
+                            Current password
+                            <input type="password" autoComplete="current-password"
+                              title="Needed to change your own password (accounts created by SSO can leave it blank)"
+                              onChange={e => setEditData(x => ({ ...x, current_password: e.target.value || undefined }))} />
+                          </label>
+                        )}
                         <button onClick={() => saveEdit(u.id)} style={{ alignSelf: 'flex-end' }}>Save</button>
                         <button className="secondary" onClick={() => { setEditId(null); setError('') }} style={{ alignSelf: 'flex-end' }}>Cancel</button>
                       </>
@@ -172,6 +193,12 @@ export default function UsersPage() {
                           <button className="secondary"
                             onClick={() => setMfaPanel(mfaPanel === u.id ? null : u.id)}>
                             {u.totp_enabled ? 'Manage 2FA' : 'Enable 2FA'}
+                          </button>
+                        )}
+                        {u.id === me?.id && (
+                          <button className="secondary" onClick={logoutEverywhere}
+                            title="End every session of this account — e.g. after signing in on a shared computer">
+                            Sign out everywhere
                           </button>
                         )}
                         {isAdmin && u.id !== me?.id && (

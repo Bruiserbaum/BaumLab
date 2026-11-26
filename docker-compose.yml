@@ -1,5 +1,14 @@
 version: "3.9"
 
+# Docker keeps container output forever by default; OpenVAS alone can write gigabytes.
+# Cap each container at 3 × 10 MB. (BaumLab copies the lines it needs into Syslog, which
+# has its own retention under Health.)
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   api:
     build: ./backend
@@ -7,6 +16,7 @@ services:
     pull_policy: build
     container_name: baumlab-api
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${API_PORT:-8100}:8000"
       - "${SYSLOG_PORT:-514}:514/udp"   # Syslog receiver (UDP)
@@ -72,6 +82,7 @@ services:
     pull_policy: build
     container_name: baumlab-ui
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${UI_PORT:-3100}:80"
     depends_on:
@@ -95,6 +106,7 @@ services:
     image: immauss/openvas:26.07.27.01
     container_name: baumlab-openvas
     restart: unless-stopped
+    logging: *default-logging
     hostname: openvas
     volumes:
       - openvas-data:/data              # NVT feeds, SCAP/CERT data, scan results

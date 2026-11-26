@@ -73,9 +73,11 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 # ── JWT helpers ────────────────────────────────────────────────────────────────
-def create_access_token(user_id: int) -> str:
+def create_access_token(user: User) -> str:
+    """Login token. `ver` must match the user's token_version, so bumping that ends every
+    session issued before (password change, "sign out everywhere")."""
     expire = datetime.utcnow() + timedelta(hours=TOKEN_EXPIRE_HOURS)
-    return jwt.encode({"sub": str(user_id), "exp": expire}, JWT_KEY, algorithm=ALGORITHM)
+    return jwt.encode({"sub": str(user.id), "ver": user.token_version or 0, "exp": expire}, JWT_KEY, algorithm=ALGORITHM)
 
 
 def create_mfa_token(user_id: int) -> str:
@@ -118,7 +120,7 @@ def get_current_user(
         raise credentials_exc
 
     user = session.get(User, int(user_id))
-    if user is None:
+    if user is None or payload.get("ver", 0) != (user.token_version or 0):
         raise credentials_exc
     return user
 

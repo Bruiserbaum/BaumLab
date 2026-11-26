@@ -26,14 +26,14 @@ from .routers import portainer_stacks as portainer_stacks_router, ssh_backups as
 from .routers import downloads as downloads_router
 from .services import git_sync, updater, repo_tracker, backup_schedule, alerts, certs, integrity, log_collector, openvas_setup
 from .services import mail_relay
-from .services import ssh_profiles, nmap_runner
+from .services import ssh_profiles, nmap_runner, housekeeping, sysinfo
 from .services.syslog_listener import trim as trim_syslog
 from .services.config_service import read_config, secure_existing_config
 from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.21.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.22.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -252,6 +252,12 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(integrity.run_checks, "interval", minutes=15, id="integrity",
                       next_run_time=datetime.now() + timedelta(minutes=2))
     scheduler.add_job(trim_syslog, "interval", minutes=5, id="syslog_trim", args=[engine])
+    # Retention for monitor results, alerts, terminal sessions, backup runs, utilization history
+    scheduler.add_job(housekeeping.run, "interval", hours=1, id="housekeeping",
+                      next_run_time=datetime.now() + timedelta(minutes=4), max_instances=1, coalesce=True)
+    # System page: one utilization reading a minute (sync → thread pool)
+    scheduler.add_job(sysinfo.sample_quietly, "interval", minutes=1, id="system_sample",
+                      next_run_time=datetime.now() + timedelta(seconds=30), max_instances=1, coalesce=True)
     # BaumLab's own container logs (OpenVAS, ui, api) → Syslog
     log_collector.start()
     # Mail relay for LAN devices: SMTP listener (own thread), queue delivery, cleanup
@@ -315,7 +321,8 @@ async def audit_changes(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/") and not path.startswith(_AUDIT_SKIP):
         auth_header = request.headers.get("authorization", "")
         who = username_from_token(auth_header[7:]) if auth_header.lower().startswith("bearer ") else None
-        log_collector.audit(who or "anonymous", request.method, path, response.status_code)
+        ip = (request.headers.get("x-real-ip") or (request.client.host if request.client else "")).strip()
+        log_collector.audit(who or "anonymous", request.method, path, response.status_code, ip)
     return response
 
 app.include_router(auth.router)

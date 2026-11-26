@@ -222,12 +222,27 @@ def start():
     threading.Thread(target=_supervise, daemon=True, name="logs-supervisor").start()
 
 
-def audit(user: str, method: str, path: str, status_code: int):
-    """Record a change someone made in BaumLab (any non-GET API call) as an 'audit' syslog line."""
-    severity = 3 if status_code >= 500 else 4 if status_code >= 400 else 5
-    text = f"{user}: {method} {path} → {status_code}"
+def enqueue(msg: SyslogMessage) -> bool:
+    """Hand a line to the batched writer. Used by the UDP syslog listener too, so a flood of
+    datagrams costs one transaction per batch instead of one thread and commit per packet.
+    False (and counted as dropped) when the queue is full."""
     try:
-        _queue.put_nowait(SyslogMessage(source="audit", source_ip="baumlab", host="baumlab", tag=user,
-                                        facility=1, severity=severity, message=text, raw=text))
+        _queue.put_nowait(msg)
+        return True
     except queue.Full:
         _status["dropped"] += 1
+        return False
+
+
+def audit(user: str, method: str, path: str, status_code: int, client_ip: str = ""):
+    """Record a change someone made in BaumLab (any non-GET API call) as an 'audit' syslog line."""
+    severity = 3 if status_code >= 500 else 4 if status_code >= 400 else 5
+    text = f"{user}: {method} {path} → {status_code}" + (f" (from {client_ip})" if client_ip else "")
+    enqueue(SyslogMessage(source="audit", source_ip=client_ip or "baumlab", host="baumlab", tag=user,
+                          facility=1, severity=severity, message=text, raw=text))
+
+
+def security(event: str, text: str, client_ip: str = "", severity: int = 4):
+    """A sign-in event (success, failure, lockout) in the audit log, with the username tried."""
+    enqueue(SyslogMessage(source="audit", source_ip=client_ip or "baumlab", host="baumlab", tag=event,
+                          facility=4, severity=severity, message=text, raw=text))

@@ -1,9 +1,9 @@
 import asyncio
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..services import integrity, log_collector
+from ..services import housekeeping, integrity, log_collector, sysinfo
 from ..services.auth import require_admin
 from ..services.config_service import read_config, write_config
 from ..services.syslog_listener import DEFAULT_LIMITS, DEFAULT_RETENTION_DAYS, limits, retention_days
@@ -66,3 +66,65 @@ def containers():
         return sorted(c.name for c in docker.from_env(timeout=10).containers.list())
     except Exception:
         return []
+
+
+# ── Utilization (System page) ──────────────────────────────────────────────────
+
+_last_manual = {"at": 0.0}
+
+
+@router.get("/usage")
+async def usage(refresh: bool = False):
+    """Latest reading of the machine, its containers and filesystems (sampled every minute)."""
+    import time
+    snap = sysinfo.latest()
+    # A manual refresh at most every 10 s: each reading asks Docker for every container's stats
+    if not snap or (refresh and time.monotonic() - _last_manual["at"] > 10):
+        _last_manual["at"] = time.monotonic()
+        snap = await asyncio.to_thread(sysinfo.sample, False)
+    return snap
+
+
+@router.get("/usage/history")
+async def usage_history(hours: int = 24):
+    return await asyncio.to_thread(sysinfo.history, min(max(hours, 1), 24 * 7))
+
+
+@router.get("/storage")
+async def storage(refresh: bool = False):
+    """Database tables, data folders and Docker's images / volumes (cached 10 minutes)."""
+    return await asyncio.to_thread(sysinfo.storage, refresh)
+
+
+@router.post("/storage/compact")
+async def compact():
+    try:
+        return await asyncio.to_thread(sysinfo.compact)
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+class RetentionIn(BaseModel):
+    monitor_results_days: int = housekeeping.DEFAULTS["monitor_results_days"]
+    alert_log_days: int = housekeeping.DEFAULTS["alert_log_days"]
+    terminal_sessions_days: int = housekeeping.DEFAULTS["terminal_sessions_days"]
+    backup_runs_days: int = housekeeping.DEFAULTS["backup_runs_days"]
+    system_samples_days: int = housekeeping.DEFAULTS["system_samples_days"]
+
+
+@router.get("/retention")
+def get_retention():
+    return {**housekeeping.settings(), "last": housekeeping.last()}
+
+
+@router.put("/retention")
+def save_retention(data: RetentionIn):
+    cfg = read_config()
+    cfg["retention"] = {k: min(3650, max(1, v)) for k, v in data.model_dump().items()}
+    write_config(cfg)
+    return get_retention()
+
+
+@router.post("/retention/run")
+async def run_retention():
+    return await asyncio.to_thread(housekeeping.run)

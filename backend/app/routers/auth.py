@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 
 from ..database import get_session
 from ..models.user import User, UserPublic
+from ..services import log_collector
 from ..services.config_service import decrypt as _decrypt, encrypt as _encrypt
 from ..services.auth import (
     verify_password,
@@ -148,22 +149,31 @@ def login(body: LoginRequest, request: Request, session: Session = Depends(get_s
     # Strip whitespace so copy-paste from Portainer / password managers can't break auth
     username = body.username.strip()
     password = body.password.strip()
-    ip_key, user_key = f"ip:{_client_ip(request)}", f"user:{username.lower()}"
-    _throttle((ip_key, FAIL_LIMIT_IP), (user_key, FAIL_LIMIT_USER))
+    ip = _client_ip(request)
+    ip_key, user_key = f"ip:{ip}", f"user:{username.lower()}"
+    try:
+        _throttle((ip_key, FAIL_LIMIT_IP), (user_key, FAIL_LIMIT_USER))
+    except HTTPException:
+        log_collector.security("login-locked", f"Sign-in refused (too many failures): {username!r} from {ip}", ip, 3)
+        raise
 
     user = session.exec(select(User).where(User.username == username)).first()
     if not _password_ok(user, password):
         _record_failure(ip_key, user_key)
+        log_collector.security("login-failed", f"Failed sign-in for {username!r} from {ip}"
+                               + ("" if user else " (no such user)"), ip)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
         )
     _clear_failures(user_key)
+    log_collector.security("login", f"{user.username} signed in from {ip}"
+                           + (" (2FA code next)" if user.totp_enabled else ""), ip, 5)
 
     if user.totp_enabled:
         return {"mfa_required": True, "mfa_token": create_mfa_token(user.id)}
 
-    return {"access_token": create_access_token(user.id), "token_type": "bearer"}
+    return {"access_token": create_access_token(user), "token_type": "bearer"}
 
 
 class MfaLoginRequest(BaseModel):
@@ -175,8 +185,13 @@ class MfaLoginRequest(BaseModel):
 def login_mfa(body: MfaLoginRequest, request: Request, session: Session = Depends(get_session)):
     user_id = verify_mfa_token(body.mfa_token)
     # A 6-digit code falls to guessing without a limit; the password was already right here
-    ip_key, mfa_key = f"ip:{_client_ip(request)}", f"mfa:{user_id}"
-    _throttle((ip_key, FAIL_LIMIT_IP), (mfa_key, 5))
+    ip = _client_ip(request)
+    ip_key, mfa_key = f"ip:{ip}", f"mfa:{user_id}"
+    try:
+        _throttle((ip_key, FAIL_LIMIT_IP), (mfa_key, 5))
+    except HTTPException:
+        log_collector.security("login-locked", f"2FA refused (too many wrong codes) for user #{user_id} from {ip}", ip, 3)
+        raise
     user = session.get(User, user_id)
     if not user or not user.totp_enabled or not user.totp_secret:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA state")
@@ -184,13 +199,23 @@ def login_mfa(body: MfaLoginRequest, request: Request, session: Session = Depend
     totp = pyotp.TOTP(_decrypt(user.totp_secret))
     if not totp.verify(body.code.strip(), valid_window=1):
         _record_failure(ip_key, mfa_key)
+        log_collector.security("login-failed", f"Wrong 2FA code for {user.username} from {ip}", ip)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication code")
     _clear_failures(mfa_key)
 
-    return {"access_token": create_access_token(user.id), "token_type": "bearer"}
+    return {"access_token": create_access_token(user), "token_type": "bearer"}
 
 
 # ── Current user ──────────────────────────────────────────────────────────────
+
+@router.post("/logout-all")
+def logout_all(current_user: User = Depends(get_current_user), session: Session = Depends(get_session)):
+    """End every session of this account, on every device (this one too)."""
+    current_user.token_version = (current_user.token_version or 0) + 1
+    session.add(current_user)
+    session.commit()
+    return {"ok": True}
+
 
 @router.get("/me", response_model=UserPublic)
 def me(current_user: User = Depends(get_current_user)):
@@ -290,7 +315,7 @@ def header_login(request: Request, session: Session = Depends(get_session)):
         session.add(user)
         session.commit()
         session.refresh(user)
-    return {"access_token": create_access_token(user.id), "token_type": "bearer"}
+    return {"access_token": create_access_token(user), "token_type": "bearer"}
 
 
 @router.get("/oidc/login")
@@ -380,6 +405,6 @@ def oidc_callback(
         session.commit()
         session.refresh(user)
 
-    local_token = create_access_token(user.id)
+    local_token = create_access_token(user)
     # In the fragment: browsers don't send it to servers, proxies' access logs or Referer headers
     return RedirectResponse(f"{base}/#token={local_token}", status_code=302)

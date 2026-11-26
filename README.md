@@ -102,7 +102,7 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - Supports both **classic UniFi Controller** and **UniFi Dream Machine / UDM Pro** (API key or username/password auth)
 
 ### Authentication & Users
-- **JWT login** with configurable token expiry
+- **JWT login** with configurable token expiry. Changing a password ends every session of that account; **Sign out everywhere** (Users page) does the same on demand. Changing your own password asks for the current one.
 - **TOTP two-factor authentication** — QR code setup, per-user enable/disable
 - **Role-based access** — admin and standard user roles
 - **User management** — create, edit, delete users (admin only); each user manages their own MFA
@@ -186,9 +186,19 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Reports what needs a decision**, with one alert per problem: a vanished container, a Terminal host without a login, an unreachable OpenVAS, stale Portainer data, failing Git sync, a locked vault, a missing Docker socket.
 - **Restart clean-up**: backup runs and terminal sessions interrupted by a restart are closed out at start-up instead of showing "running" forever.
 - **BaumLab's own logs in Syslog**: container output (api, ui, OpenVAS, or any containers you pick) is collected through the Docker socket and filed under each container's name, with a severity guessed from the text. Resumes from the last saved line after a redeploy. Container logs and network syslog have separate retention limits.
-- **Activity log**: every change made through BaumLab (adding a Portainer connection, saving settings, starting a container, signing in…) is recorded in Syslog under *BaumLab activity*, with who did it and whether it worked.
+- **Activity log**: every change made through BaumLab (adding a Portainer connection, saving settings, starting a container…) is recorded in Syslog under *BaumLab activity*, with who did it, from which address, and whether it worked. Sign-ins are recorded too: successes, failures with the username tried, and lockouts.
+- **Network syslog is written in batches** through the same bounded queue as container logs, so a chatty device can't swamp the database (lines beyond the queue are counted as dropped on the Health page).
+- **Docker log rotation**: each BaumLab container keeps at most 3 × 10 MB of output (`logging:` in docker-compose.yml); without it Docker keeps container output forever.
 - **Retention and export**: Syslog keeps 7 days by default (adjustable on the Health page, plus per-source row limits). **⬇ Download log** saves the last 10 minutes, hour, day or week, with the current filters, as a plain-text file for troubleshooting.
 - **Why a monitor is down**: each failed check records a reason (refused, timed out, can't resolve), shown on the Monitors page and as the status tooltip on Services. An HTTP check that hits an HTTPS port (or the reverse) is flagged with the protocol to switch to.
+
+### System (admin)
+- **Can this machine handle it?** Memory, CPU, data-disk and load verdicts judged over the last hour, day or week: peak memory against the total, average CPU, free space with a days-until-full estimate from the disk's growth, and the 15-minute load against the core count.
+- **History charts** (a reading every minute, kept 7 days): CPU and memory of the whole machine against BaumLab's share, BaumLab's network and disk traffic, data-disk use and database size.
+- **Containers**: CPU, memory (and limit), network and disk rates and processes for each BaumLab container, or every container on the Docker host.
+- **Disks and storage**: the filesystems behind the data, config and backup folders and Docker's storage; database size by table, with **Compact** to give deleted rows' space back to the disk; data folders; Docker images, volumes and build cache.
+- **History kept**: how many days of monitor results, alerts, terminal sessions, backup runs and utilization readings to keep. Older rows are removed hourly in small batches.
+- Machine figures come from the Docker host's `/proc` and the Docker socket. With bridge networking only BaumLab's own traffic is visible, not the host's other interfaces.
 
 ### Alerts
 - **Channels**: ntfy, Discord, email (SMTP), generic JSON webhook (Gotify, Home Assistant, …), each with a minimum severity and a test button

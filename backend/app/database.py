@@ -16,6 +16,7 @@ from .models import terminal as _terminal_models  # noqa: F401
 from .models import mail_relay as _mail_relay_models  # noqa: F401
 from .models import rack as _rack_models  # noqa: F401
 from .models import nmap as _nmap_models  # noqa: F401
+from .models import system as _system_models  # noqa: F401
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/baumlab.db")
 
@@ -75,6 +76,10 @@ def migrate_db():
         "ALTER TABLE sshbackup ADD COLUMN profiles TEXT NOT NULL DEFAULT '[]'",
         "ALTER TABLE monitortarget ADD COLUMN public BOOLEAN NOT NULL DEFAULT 1",
         "ALTER TABLE monitortarget ADD COLUMN external_port INTEGER",
+        # Bumped on password / 2FA changes so older login tokens stop working
+        "ALTER TABLE user ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0",
+        # "Latest result per monitor" (monitor loop, status page) without sorting every row of a target
+        "CREATE INDEX IF NOT EXISTS ix_monitorresult_target_checked ON monitorresult (target_id, checked_at)",
     ]
     with engine.connect() as conn:
         for stmt in migrations:

@@ -24,6 +24,7 @@ import SettingsPage from './pages/SettingsPage'
 import ExternalScanPage from './pages/ExternalScanPage'
 import StatusPage from './pages/StatusPage'
 import DownloadsPage from './pages/DownloadsPage'
+import SystemPage from './pages/SystemPage'
 import TargetScanPage from './pages/TargetScanPage'
 import UniFiPage from './pages/UniFiPage'
 import VulnScanPage from './pages/VulnScanPage'
@@ -110,6 +111,7 @@ function App() {
 
           <div className="nav-section" style={{ marginTop: 'auto' }}>Admin</div>
           {isAdmin && <NavLink to="/health">Health</NavLink>}
+          {isAdmin && <NavLink to="/system">System</NavLink>}
           {isAdmin && <NavLink to="/alerts">Alerts</NavLink>}
           <NavLink to="/users">Users</NavLink>
           {isAdmin && <NavLink to="/settings">Settings</NavLink>}
@@ -171,6 +173,7 @@ function App() {
             <Route path="/mail-relay" element={<MailRelayPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/downloads" element={<DownloadsPage />} />
+            <Route path="/system" element={<SystemPage />} />
           </Routes>
           </PageBoundary>
         </main>

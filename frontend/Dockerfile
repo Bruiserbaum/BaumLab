@@ -1,8 +1,9 @@
 # ---- build stage ----
 FROM node:20-alpine AS build
 WORKDIR /app
-COPY package.json .
-RUN npm install
+# The lockfile pins every package (and its integrity hash): each build installs exactly the same code
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
