@@ -6,6 +6,7 @@ import { Overview, History, ImportTab } from './Overview'
 import Jobs from './Jobs'
 import Stacks from './Stacks'
 import Kits from './Kits'
+import Machines from './Machines'
 import Destinations from './Destinations'
 
 const TABS = [
@@ -13,6 +14,7 @@ const TABS = [
   ['kits', 'Recovery kits'],
   ['jobs', 'Jobs'],
   ['stacks', 'Stacks'],
+  ['machines', 'Machines'],
   ['destinations', 'Destinations'],
   ['history', 'History'],
   ['import', 'Import'],
@@ -101,6 +103,7 @@ export default function BackupsPage() {
       )}
       {tab === 'kits' && <Kits {...shared} openRun={f => { setHistoryFilter(f); setTab('history') }} />}
       {tab === 'stacks' && <Stacks {...shared} openRun={f => { setHistoryFilter(f); setTab('history') }} />}
+      {tab === 'machines' && <Machines {...shared} openRun={f => { setHistoryFilter(f); setTab('history') }} />}
       {tab === 'destinations' && <Destinations {...shared} reload={loadDestinations} />}
       {tab === 'history' && <History api={api} notify={setNotice} filter={historyFilter} setFilter={setHistoryFilter} openRunLog={setRunLogId} />}
       {tab === 'import' && <ImportTab api={api} notify={setNotice} onImported={() => { loadDestinations(); setTab('jobs') }} />}

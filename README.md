@@ -114,6 +114,18 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   - **Weekly verification** (and a Verify button): the newest kit is downloaded and checked end to end — archive integrity, every data copy and dump, the compose file, and that the current passphrase still opens its secrets
 - **Container jobs**: archive Docker volumes and bind mounts, optional PostgreSQL / MySQL dump, optionally stop containers for a consistent copy (restarted before the upload), cron schedules and retention
 - **Stack backups** for disaster recovery: a compose project's named volumes, its environment (encrypted) and the repo it deploys from
+- **Machine backups over SSH**, for machines with no Docker or Portainer (a dedicated nginx proxy, a Pi, a VPS):
+  - it uses a host from the Terminal page, so the login stays in the vault and the host key stays pinned
+  - the chosen folders are archived on the machine with `tar` and streamed back, so nothing needs installing there
+  - sudo reads root-owned files: passwordless if allowed, otherwise with the SSH password
+  - **Service profiles** describe what runs on a machine: its paths, files to leave out, database dumps, commands to stop and start it around the copy, and what to run after a restore. A backup stacks as many as the box runs (e.g. nginx + WordPress), plus its own extra paths.
+    - Built-in profiles: nginx, Nginx Proxy Manager, WordPress (database dump using the login in `wp-config.php`), Apache, Caddy, Traefik, Let's Encrypt, Docker Compose app, MySQL/MariaDB, PostgreSQL, Pi-hole, WireGuard, all of /etc. They're kept up to date by BaumLab; duplicate one to change it.
+    - Your own profiles can use `{{variables}}`, such as a site folder or a database password. Secret ones are stored encrypted and shown as `<name>` in logs. Profiles can be exported and imported as JSON files.
+    - Backups link to their profiles, so improving a profile improves every backup that uses it. Order: dumps first, then before-commands, the copy, and after-commands in reverse.
+  - **Check paths** confirms each path exists and shows its size before you save
+  - optional commands run before and after (e.g. stop / start a service)
+  - optionally saves system info (OS, installed packages, enabled services, crontab, network, disks) for rebuilding the box
+  - restore goes into a side folder to compare against, or back over the originals
 - **Destinations**: Backblaze B2, SMB / NAS, SFTP, local folder (via rclone; credentials stay encrypted and are only handed to rclone while it runs). Passwords and keys can live in the **vault** instead: the destination links to a vault entry, the secret is read only while rclone runs, each use is audited, and an existing destination's password can be moved into the vault with one click. SFTP can use a private key stored in the vault. Backblaze B2 needs only the Key ID and Application key: the bucket is picked from a list of the buckets that key can reach, with an optional folder inside it, and Test names a rejected key, a bucket the key can't see, or a missing permission (such as deleteFiles for retention).
 - **Vault backup**: the whole vault, encrypted with the recovery passphrase, on a schedule to any destination (plus an on-demand encrypted download). Readable without BaumLab with the included `decrypt-secrets.py`; restores into BaumLab (existing entries are left alone)
 - **Restore**: pick an archive and restore volumes and/or the database. For stacks: restore volumes and view the saved `.env` to redeploy in Portainer

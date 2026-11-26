@@ -15,6 +15,7 @@ from sqlmodel import Session, select
 from ..database import engine, get_session
 from ..models.device import Device
 from ..models.service import Service
+from ..models.backup import SshBackup
 from ..models.terminal import SshHost, TerminalSession
 from ..models.user import User
 from ..models.vault import VaultAudit, VaultEntry
@@ -124,6 +125,10 @@ def update_host(host_id: int, data: HostIn, user: User = Depends(require_admin),
 @router.delete("/hosts/{host_id}")
 def delete_host(host_id: int, session: Session = Depends(get_session)):
     """Removes the host; its vault entry is kept (delete it on the Vault page if unwanted)."""
+    used = session.exec(select(SshBackup).where(SshBackup.host_id == host_id)).all()
+    if used:
+        raise HTTPException(status_code=409, detail=f"Machine backups use this host: {', '.join(b.name for b in used)} "
+                                                    f"— delete them or point them at another host first (Backups → Machines)")
     session.delete(_get(session, host_id))
     session.commit()
     return {"ok": True}

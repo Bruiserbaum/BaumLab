@@ -71,6 +71,7 @@ def migrate_db():
         "ALTER TABLE recoverykit ADD COLUMN last_verified_at DATETIME",
         "ALTER TABLE recoverykit ADD COLUMN last_verify_status TEXT",
         "ALTER TABLE recoverykit ADD COLUMN last_verify_message TEXT",
+        "ALTER TABLE sshbackup ADD COLUMN profiles TEXT NOT NULL DEFAULT '[]'",
     ]
     with engine.connect() as conn:
         for stmt in migrations:
