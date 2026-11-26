@@ -22,6 +22,7 @@ import UsersPage from './pages/UsersPage'
 import SettingsPage from './pages/SettingsPage'
 import ExternalScanPage from './pages/ExternalScanPage'
 import StatusPage from './pages/StatusPage'
+import DownloadsPage from './pages/DownloadsPage'
 import TargetScanPage from './pages/TargetScanPage'
 import UniFiPage from './pages/UniFiPage'
 import VulnScanPage from './pages/VulnScanPage'
@@ -87,6 +88,7 @@ function App() {
           <NavLink to="/services">Services</NavLink>
           {isAdmin && <NavLink to="/vault">Vault</NavLink>}
           <NavLink to="/monitors">Monitors</NavLink>
+          <a href="/status" target="_blank" rel="noreferrer" title="Public status page — opens in a new tab">Status page ↗</a>
           <NavLink to="/portainer">Docker</NavLink>
           {isAdmin && <NavLink to="/stacks">Stacks</NavLink>}
           {isAdmin && <NavLink to="/backups">Backups</NavLink>}
@@ -103,6 +105,7 @@ function App() {
           {isAdmin && <NavLink to="/terminal">Terminal</NavLink>}
           <NavLink to="/tools">Tools</NavLink>
           <NavLink to="/repos">Repositories</NavLink>
+          <NavLink to="/downloads">Downloads</NavLink>
 
           <div className="nav-section" style={{ marginTop: 'auto' }}>Admin</div>
           {isAdmin && <NavLink to="/health">Health</NavLink>}
@@ -165,6 +168,7 @@ function App() {
             <Route path="/stacks" element={<StacksPage />} />
             <Route path="/mail-relay" element={<MailRelayPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/downloads" element={<DownloadsPage />} />
           </Routes>
         </main>
       </div>

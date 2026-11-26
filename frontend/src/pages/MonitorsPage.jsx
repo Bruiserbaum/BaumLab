@@ -5,7 +5,8 @@ const API = '/api'
 const PROTOCOLS = ['icmp', 'tcp', 'http', 'https']
 const REFRESH_MS = 30_000
 
-const blank = { name: '', host: '', port: null, protocol: 'icmp', interval_seconds: 60, enabled: true }
+const blank = { name: '', host: '', port: null, protocol: 'icmp', interval_seconds: 60, enabled: true,
+                public: true, external_port: null }
 
 const OVERALL_CFG = {
   operational: { bg: 'rgba(35,134,54,0.15)',  border: '#238636', dot: '#3fb950', text: '#3fb950', label: 'All Systems Operational' },
@@ -36,15 +37,20 @@ export default function MonitorsPage() {
 
   const loadStatus = useCallback(async () => {
     try {
-      const [r, lr] = await Promise.all([fetch(`${API}/status/public`), api(`${API}/monitors/latest`)])
-      const data = await r.json()
+      const lr = await api(`${API}/monitors/latest`)
+      if (!lr.ok) return
+      const rows = await lr.json()
       const map  = {}
-      // Per-monitor results (with failure reasons) need sign-in; the public summary only has the totals
-      for (const m of (lr.ok ? await lr.json() : data.monitors ?? [])) map[m.id] = m
+      for (const m of rows) map[m.id] = m
       setStatusMap(map)
-      setOverall(data.overall ?? 'unknown')
-      setUpCount(data.up ?? 0)
-      setTotalCount(data.total ?? 0)
+      // Counted here, not from the public status page, so monitors hidden from it still count
+      const active = rows.filter(m => m.enabled)
+      const up = active.filter(m => m.is_up === true).length
+      const down = active.filter(m => m.is_up === false).length
+      setOverall(!active.length || up + down === 0 ? 'unknown'
+        : down === 0 ? 'operational' : down === active.length ? 'outage' : 'degraded')
+      setUpCount(up)
+      setTotalCount(active.length)
     } catch { /* ignore — status is cosmetic */ }
   }, [api])
 
@@ -72,7 +78,8 @@ export default function MonitorsPage() {
   function openEdit(t) {
     setEditId(t.id)
     setForm({ name: t.name, host: t.host, port: t.port, protocol: t.protocol,
-              interval_seconds: t.interval_seconds, enabled: t.enabled })
+              interval_seconds: t.interval_seconds, enabled: t.enabled,
+              public: t.public ?? true, external_port: t.external_port })
     setShowForm(true)
   }
 
@@ -84,7 +91,8 @@ export default function MonitorsPage() {
 
   async function submit(e) {
     e.preventDefault()
-    const body = { ...form, port: form.port ? +form.port : null }
+    const body = { ...form, port: form.port ? +form.port : null,
+                   external_port: form.external_port ? +form.external_port : null }
     if (editId != null) {
       await api(`${API}/monitors/${editId}`, {
         method: 'PATCH',
@@ -139,6 +147,10 @@ export default function MonitorsPage() {
           {showForm && editId == null ? 'Cancel' : '+ Add Monitor'}
         </button>
         <button className="secondary" onClick={load}>Refresh</button>
+        <a href="/status" target="_blank" rel="noreferrer" style={{ marginLeft: 'auto', fontSize: 13 }}
+          title="Public page, no sign-in needed. Lists the monitors marked “On status page”, without their hosts or errors.">
+          Open public status page ↗
+        </a>
       </div>
 
       {/* ── Add / Edit form ────────────────────────────────────── */}
@@ -163,6 +175,19 @@ export default function MonitorsPage() {
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Port</div>
             <input type="number" value={form.port ?? ''} style={{ width: 70 }}
               onChange={e => setForm(x => ({ ...x, port: e.target.value || null }))} />
+          </label>
+          <label title="The port it is reached on from outside (router port forward / reverse proxy). Shown on the status page; never checked.">
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>External port</div>
+            <input type="number" min={1} max={65535} value={form.external_port ?? ''} style={{ width: 80 }}
+              onChange={e => setForm(x => ({ ...x, external_port: e.target.value || null }))} />
+          </label>
+          <label>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Status page</div>
+            <select value={form.public ? 'true' : 'false'}
+              onChange={e => setForm(x => ({ ...x, public: e.target.value === 'true' }))}>
+              <option value="true">Listed</option>
+              <option value="false">Hidden</option>
+            </select>
           </label>
           <label>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Interval (s)</div>
@@ -193,6 +218,7 @@ export default function MonitorsPage() {
             <th>Host</th>
             <th>Protocol</th>
             <th>Port</th>
+            <th title="Port reached from outside, as shown on the status page">External</th>
             <th>Interval</th>
             <th>Latency</th>
             <th>Last Check</th>
@@ -231,6 +257,7 @@ export default function MonitorsPage() {
                 <td style={{ fontFamily: 'monospace' }}>{t.host}</td>
                 <td><span className="badge badge-gray">{t.protocol}</span></td>
                 <td>{t.port ?? '—'}</td>
+                <td>{t.external_port ?? '—'}</td>
                 <td>{t.interval_seconds}s</td>
                 <td style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>{latency}</td>
                 <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>{ago(s?.checked_at)}</td>
@@ -238,6 +265,9 @@ export default function MonitorsPage() {
                   <span className={`badge badge-${t.enabled ? 'green' : 'gray'}`}>
                     {t.enabled ? 'active' : 'paused'}
                   </span>
+                  {t.public === false && (
+                    <span className="badge badge-gray" style={{ marginLeft: 4 }} title="Not listed on the public status page">hidden</span>
+                  )}
                 </td>
                 <td style={{ display: 'flex', gap: 6 }}>
                   <button className="secondary" onClick={() => openEdit(t)}>✎ Edit</button>

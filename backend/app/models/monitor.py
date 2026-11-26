@@ -12,6 +12,10 @@ class MonitorTarget(SQLModel, table=True):
     protocol: str = "icmp"               # icmp | tcp | http | https
     interval_seconds: int = 60            # How often to check
     enabled: bool = True
+    # Status page: whether it is listed, and the port it is reached on from outside
+    # (router port-forward / reverse proxy). Documentation only, never checked.
+    public: bool = True
+    external_port: Optional[int] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 
@@ -32,3 +36,6 @@ class MonitorTargetCreate(SQLModel):
     port: Optional[int] = None
     protocol: str = "icmp"
     interval_seconds: int = 60
+    enabled: bool = True
+    public: bool = True
+    external_port: Optional[int] = None

@@ -53,7 +53,7 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Per-target intervals** — configure each monitor independently (seconds granularity)
 - **Live results** — latency, status code, up/down history
 - **Overall status roll-up** — Operational / Degraded / Outage / Unknown
-- **Public status page** — unauthenticated read-only view embeddable in dashboards (e.g. BaumDash Status tab)
+- **Public status page** (`/status`, linked from the sidebar and the Monitors page) — unauthenticated read-only view embeddable in dashboards (e.g. BaumDash Status tab). Lists each monitor with its checked port, its **external port** (router forward / reverse proxy, set on the monitor) and, for Docker services, the **container port** it is published from. Monitors can be hidden from it individually; hosts and failure reasons are never shown.
 
 ### Port Scanning
 - **Quick scan** — common, top-100, or top-1000 port presets
@@ -399,6 +399,7 @@ Full interactive docs available at `http://localhost:8100/docs` when running.
 | `POST /api/scan/ports/{id}` | Deep port scan a specific device |
 | `GET /api/monitors` | List service monitors |
 | `GET /api/status/public` | Public monitor status (no auth) |
+| `GET /api/downloads` | Latest BaumLab Suite and app installers from GitHub |
 | `POST /api/advanced-scan/start` | Advanced NSE port scan |
 | `GET /api/external-scan/ip` | Get server's public IP |
 | `POST /api/external-scan/ports` | Probe external ports |
@@ -431,6 +432,8 @@ BaumLab Suite checks GitHub for the latest release of each app, detects what you
 5. Each installer runs silently in the background — progress and status shown in real time
 **Requirements:** Windows 10 21H1 or later, x64. No .NET runtime required (self-contained).
 Source: [BaumLabSuite/](BaumLabSuite/)
+
+Inside BaumLab, **Tools → Downloads** lists the latest Suite installer and each app's installer, version, release date and release notes, read live from GitHub (cached 15 minutes).
 ---
 ## Related Projects
 - [BaumLab Suite](https://github.com/Bruiserbaum/BaumLab/releases/latest) — One-click installer and updater for all BaumLab apps (this repo)

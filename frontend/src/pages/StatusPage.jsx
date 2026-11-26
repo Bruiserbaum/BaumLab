@@ -20,6 +20,22 @@ const OVERALL_CONFIG = {
   unknown:     { bg: '#161b22', border: '#30363d', dot: '#8b949e', text: '#8b949e', label: 'No Data'                  },
 }
 
+// Dot · service · port · external · container · latency · checked · status
+const ROW = {
+  display: 'grid',
+  gridTemplateColumns: '10px minmax(140px, 1fr) 56px 64px 76px 64px 64px 86px',
+  minWidth: 700,   // narrow screens scroll sideways instead of squashing the numbers
+  alignItems: 'center',
+  columnGap: 12,
+  padding: '14px 16px',
+  background: '#161b22',
+  border: '1px solid #21262d',
+  borderRadius: 6,
+  marginBottom: 8,
+}
+const NUM  = { textAlign: 'right', whiteSpace: 'nowrap' }
+const MONO = { fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12, color: '#c9d1d9' }
+
 export default function StatusPage() {
   const [data, setData]       = useState(null)
   const [error, setError]     = useState(null)
@@ -67,7 +83,7 @@ export default function StatusPage() {
     }}>
 
       {/* Header */}
-      <div style={{ width: '100%', maxWidth: 680, marginBottom: 32 }}>
+      <div style={{ width: '100%', maxWidth: 900, marginBottom: 32 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 4 }}>
           <span style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.5px' }}>BaumLab</span>
           <span style={{ fontSize: 16, color: '#8b949e' }}>Status</span>
@@ -77,7 +93,7 @@ export default function StatusPage() {
 
       {/* Overall banner */}
       <div style={{
-        width: '100%', maxWidth: 680, marginBottom: 28,
+        width: '100%', maxWidth: 900, marginBottom: 28,
         background: cfg.bg,
         border: `1px solid ${cfg.border}`,
         borderRadius: 8,
@@ -101,7 +117,7 @@ export default function StatusPage() {
       </div>
 
       {/* Monitor list */}
-      <div style={{ width: '100%', maxWidth: 680 }}>
+      <div style={{ width: '100%', maxWidth: 900, overflowX: 'auto' }}>
         {error && (
           <div style={{ color: '#f85149', fontSize: 14, marginBottom: 16 }}>
             Failed to load status: {error}
@@ -112,35 +128,38 @@ export default function StatusPage() {
           <div style={{ color: '#8b949e', fontSize: 14 }}>Loading…</div>
         )}
 
+        {data?.monitors.length > 0 && (
+          <div style={{ ...ROW, background: 'none', border: 'none', padding: '0 16px 6px', marginBottom: 0,
+            fontSize: 11, fontWeight: 600, color: '#8b949e', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+            <span />
+            <span>Service</span>
+            <span style={NUM} title="The port BaumLab checks">Port</span>
+            <span style={NUM} title="The port it is reached on from outside (port forward / reverse proxy)">External</span>
+            <span style={NUM} title="The port inside the Docker container the checked port is published from">Container</span>
+            <span style={NUM}>Latency</span>
+            <span style={NUM}>Checked</span>
+            <span style={NUM}>Status</span>
+          </div>
+        )}
+
         {data?.monitors.map(m => {
           const isUp      = m.is_up === true
           const isDown    = m.is_up === false
-          const isUnknown = m.is_up === null
           const dot  = isUp ? '#3fb950' : isDown ? '#f85149' : '#8b949e'
           const label = isUp ? 'Operational' : isDown ? 'Down' : 'No data'
-          const latency = m.latency_ms != null ? `${Math.round(m.latency_ms)} ms` : ''
+          const latency = m.latency_ms != null ? `${Math.round(m.latency_ms)} ms` : '—'
 
           return (
-            <div key={m.id} style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '14px 16px',
-              background: '#161b22',
-              border: '1px solid #21262d',
-              borderRadius: 6,
-              marginBottom: 8,
-            }}>
+            <div key={m.id} style={ROW}>
               {/* Status dot */}
               <div style={{
                 width: 10, height: 10, borderRadius: '50%',
                 background: dot,
-                flexShrink: 0,
                 boxShadow: isDown ? `0 0 6px ${dot}` : 'none',
               }} />
 
               {/* Name + protocol badge */}
-              <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 <span style={{ fontWeight: 600, fontSize: 14 }}>{m.name}</span>
                 <span style={{
                   marginLeft: 8,
@@ -157,27 +176,17 @@ export default function StatusPage() {
                 </span>
               </div>
 
-              {/* Latency */}
-              {latency && (
-                <span style={{ fontSize: 12, color: '#8b949e', flexShrink: 0 }}>{latency}</span>
-              )}
-
-              {/* Last checked */}
-              <span style={{ fontSize: 12, color: '#8b949e', flexShrink: 0, minWidth: 64, textAlign: 'right' }}>
-                {ago(m.checked_at)}
+              <span style={{ ...NUM, ...MONO }}>{m.port ?? '—'}</span>
+              <span style={{ ...NUM, ...MONO, color: m.external_port ? '#e6edf3' : '#8b949e' }}>
+                {m.external_port ?? '—'}
               </span>
-
-              {/* Status label */}
-              <span style={{
-                fontSize: 12,
-                fontWeight: 600,
-                color: dot,
-                flexShrink: 0,
-                minWidth: 72,
-                textAlign: 'right',
-              }}>
-                {label}
+              <span style={{ ...NUM, ...MONO }}
+                title={m.container_port ? `Published ${m.port} → container ${m.container_port}/${m.container_proto}` : undefined}>
+                {m.container_port ? `${m.container_port}/${m.container_proto}` : '—'}
               </span>
+              <span style={{ ...NUM, fontSize: 12, color: '#8b949e' }}>{latency}</span>
+              <span style={{ ...NUM, fontSize: 12, color: '#8b949e' }}>{ago(m.checked_at)}</span>
+              <span style={{ ...NUM, fontSize: 12, fontWeight: 600, color: dot }}>{label}</span>
             </div>
           )
         })}

@@ -1,24 +1,48 @@
+import json
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, select
 from datetime import datetime
 from ..models.monitor import MonitorTarget, MonitorResult
+from ..models.portainer import ContainerSnapshot
 from ..database import get_session
 
 # No auth dependency — this route is intentionally public
 router = APIRouter(prefix="/api/status", tags=["status"])
 
 
+def _docker_ports(session: Session) -> dict:
+    """(host, published port) → {private, proto} from the last Portainer poll.
+
+    Lets the status page say what a checked port maps to inside its container.
+    Container names are deliberately left out of the public answer.
+    """
+    out = {}
+    for c in session.exec(select(ContainerSnapshot)).all():
+        if not c.host or not c.ports:
+            continue
+        try:
+            ports = json.loads(c.ports)
+        except ValueError:
+            continue
+        for p in ports:
+            if p.get("public"):
+                out.setdefault((c.host.lower(), int(p["public"])), {"private": p.get("private"), "proto": p.get("proto", "tcp")})
+    return out
+
+
 @router.get("/public")
 def public_status(session: Session = Depends(get_session)):
     """
     Public endpoint — no authentication required.
-    Returns all enabled monitor targets with their latest check result.
+    Returns the enabled monitors marked public, with their latest check result and port
+    mapping (checked port, external port, container port). Hosts and errors stay private.
     """
     targets = session.exec(
         select(MonitorTarget)
-        .where(MonitorTarget.enabled == True)
+        .where(MonitorTarget.enabled == True, MonitorTarget.public == True)  # noqa: E712
         .order_by(MonitorTarget.name)
     ).all()
+    docker = _docker_ports(session)
 
     items = []
     for t in targets:
@@ -28,14 +52,19 @@ def public_status(session: Session = Depends(get_session)):
             .order_by(MonitorResult.checked_at.desc())
             .limit(1)
         ).first()
+        mapped = docker.get(((t.host or "").lower(), t.port)) if t.port else None
 
         items.append({
-            "id":         t.id,
-            "name":       t.name,
-            "protocol":   t.protocol,
-            "is_up":      latest.is_up      if latest else None,
-            "latency_ms": latest.latency_ms if latest else None,
-            "checked_at": latest.checked_at.isoformat() if latest else None,
+            "id":            t.id,
+            "name":          t.name,
+            "protocol":      t.protocol,
+            "port":          t.port,
+            "external_port": t.external_port,
+            "container_port": mapped["private"] if mapped else None,
+            "container_proto": mapped["proto"] if mapped else None,
+            "is_up":         latest.is_up      if latest else None,
+            "latency_ms":    latest.latency_ms if latest else None,
+            "checked_at":    latest.checked_at.isoformat() if latest else None,
         })
 
     total   = len(items)
