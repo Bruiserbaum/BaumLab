@@ -14,6 +14,8 @@ from .models import cert as _cert_models  # noqa: F401
 from .models import bookmark as _bookmark_models  # noqa: F401
 from .models import terminal as _terminal_models  # noqa: F401
 from .models import mail_relay as _mail_relay_models  # noqa: F401
+from .models import rack as _rack_models  # noqa: F401
+from .models import nmap as _nmap_models  # noqa: F401
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/baumlab.db")
 
@@ -70,6 +72,7 @@ def migrate_db():
         "ALTER TABLE recoverykit ADD COLUMN last_verified_at DATETIME",
         "ALTER TABLE recoverykit ADD COLUMN last_verify_status TEXT",
         "ALTER TABLE recoverykit ADD COLUMN last_verify_message TEXT",
+        "ALTER TABLE sshbackup ADD COLUMN profiles TEXT NOT NULL DEFAULT '[]'",
     ]
     with engine.connect() as conn:
         for stmt in migrations:

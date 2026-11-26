@@ -113,3 +113,50 @@ class RecoveryKit(SQLModel, table=True):
     last_verified_at: Optional[datetime] = None  # newest kit downloaded and checked end to end
     last_verify_status: Optional[str] = None     # success | failed
     last_verify_message: Optional[str] = None
+
+
+class SshBackup(SQLModel, table=True):
+    """Files from a machine BaumLab reaches over SSH (no Docker/Portainer needed): an nginx proxy box,
+    a Pi, a router running Linux. Paths are tarred on the machine and streamed back over the
+    Terminal host's connection; optional commands run before and after (e.g. stop / start a service)."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    host_id: int = Field(foreign_key="sshhost.id", index=True)  # a Terminal host — login lives in the vault
+    profiles: str = "[]"                        # JSON [{profile_id, vars: {name: value}}] — secret values encrypted
+    paths: str = "[]"                           # JSON list of absolute paths to archive
+    excludes: str = "[]"                        # JSON list of tar --exclude patterns
+    use_sudo: bool = True                       # read root-owned files (sudo -n, or the SSH password)
+    pre_command: Optional[str] = None           # run before archiving; a failure aborts the backup
+    post_command: Optional[str] = None          # always run afterwards when pre_command ran
+    system_info: bool = True                    # also save OS release, packages, enabled services, crontab…
+    destination_id: int = Field(foreign_key="backupdestination.id")
+    schedule_cron: Optional[str] = "15 3 * * *"
+    retention_days: int = 30
+    enabled: bool = True
+    service_ids: str = "[]"
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    last_run_at: Optional[datetime] = None
+    last_run_status: Optional[str] = None
+    last_success_at: Optional[datetime] = None
+
+
+class SshBackupProfile(SQLModel, table=True):
+    """A reusable recipe for backing up one kind of service on a machine (nginx proxy, WordPress…).
+
+    Paths and commands may use {{variables}}; each machine backup that uses the profile supplies
+    the values. Built-in profiles ship with BaumLab (refreshed on startup, read-only, duplicable);
+    the rest are the user's own. Backups link to a profile, so improving it improves them all."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    key: Optional[str] = Field(default=None, index=True)   # stable id of a built-in profile
+    builtin: bool = False
+    name: str
+    description: str = ""
+    variables: str = "[]"                       # JSON [{name, label, default, secret, hint}]
+    paths: str = "[]"                           # JSON list of path templates
+    excludes: str = "[]"                        # JSON list of tar --exclude patterns
+    dumps: str = "[]"                           # JSON [{name, command, restore_hint}] — stdout saved as dumps/<name>
+    pre_command: Optional[str] = None
+    post_command: Optional[str] = None
+    after_restore: Optional[str] = None         # run after files are put back in place (e.g. reload the service)
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)

@@ -173,6 +173,8 @@ def _poll_error(e: Exception, url: str) -> str:
         return f"timed out reaching {url}"
     if isinstance(e, httpx.ConnectError):
         return f"can't reach {url} ({e})"
+    if "database is locked" in str(e):
+        return "BaumLab's database was busy, so this refresh wasn't saved — it retries on the next poll"
     return str(e) or type(e).__name__
 
 
@@ -182,9 +184,14 @@ async def _poll_all():
     enabled = [c for c in connections if c.get("enabled", True)]
     # Containers of removed / disabled connections would otherwise linger and look like data that stopped updating
     keep = [c.get("name", "") for c in enabled]
-    with Session(engine) as s:
-        s.exec(sql_delete(ContainerSnapshot).where(ContainerSnapshot.connection_name.not_in(keep)))
-        s.commit()
+
+    def drop_removed():
+        with Session(engine) as s:
+            s.exec(sql_delete(ContainerSnapshot).where(ContainerSnapshot.connection_name.not_in(keep)))
+            s.commit()
+
+    # Database writes run in a worker thread: waiting on SQLite's lock must never freeze the event loop
+    await asyncio.to_thread(drop_removed)
     for name in list(_poll_state):
         if name not in keep:
             _poll_state.pop(name)
@@ -198,7 +205,7 @@ async def _poll_all():
             containers = await fetch_containers(url, decrypt(conn.get("api_key", "")), errors)
             if errors and not containers:
                 raise RuntimeError("every environment failed — " + "; ".join(errors))
-            upsert_containers(engine, name, containers)
+            await asyncio.to_thread(upsert_containers, engine, name, containers)
             state.update(last_success=datetime.utcnow(), containers=len(containers),
                          error=("some environments failed — " + "; ".join(errors)) if errors else None)
             print(f"Portainer '{name}': {len(containers)} containers updated")

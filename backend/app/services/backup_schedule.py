@@ -10,8 +10,8 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlmodel import Session, select
 
 from ..database import engine
-from ..models.backup import BackupJob, BackupRecord, BackupStack, RecoveryKit
-from . import alerts, backup_engine, recovery_kits, vault_backup
+from ..models.backup import BackupJob, BackupRecord, BackupStack, RecoveryKit, SshBackup
+from . import alerts, backup_engine, recovery_kits, ssh_backup, vault_backup
 
 _scheduler = None
 MANUAL_STACK_STALE_DAYS = 30
@@ -28,6 +28,8 @@ def init(scheduler):
             schedule_stack(stack)
         for kit in s.exec(select(RecoveryKit)).all():
             schedule_kit(kit)
+        for b in s.exec(select(SshBackup)).all():
+            schedule_ssh(b)
     schedule_vault()
     # Every Sunday morning, download each kit's newest archive and check it end to end
     scheduler.add_job(recovery_kits.verify_all, CronTrigger.from_crontab("0 5 * * 0"), id="verify_kits",
@@ -64,6 +66,10 @@ def schedule_stack(stack: BackupStack):
 
 def schedule_kit(kit: RecoveryKit):
     _set(f"backup_kit_{kit.id}", recovery_kits.run_kit_backup, kit.schedule_cron, kit.enabled, [kit.id])
+
+
+def schedule_ssh(b: SshBackup):
+    _set(f"backup_ssh_{b.id}", ssh_backup.run_ssh_backup, b.schedule_cron, b.enabled, [b.id])
 
 
 def schedule_vault():
@@ -123,6 +129,7 @@ def check_stale_alerts():
         targets = [("job", j) for j in s.exec(select(BackupJob)).all()] + \
                   [("stack", x) for x in s.exec(select(BackupStack)).all()] + \
                   [("recovery kit", k) for k in s.exec(select(RecoveryKit)).all()] + \
+                  [("SSH machine", b) for b in s.exec(select(SshBackup)).all()] + \
                   [("vault backup", vault_backup.target())]
     for kind, t in targets:
         status = freshness(t.enabled, t.schedule_cron, t.last_run_status, t.last_success_at)
@@ -163,6 +170,11 @@ def coverage() -> dict[int, dict]:
             for sid in json.loads(kit.service_ids or "[]"):
                 add(sid, {"kind": "kit", "id": kit.id, "name": kit.name, "status": status,
                           "last_success_at": kit.last_success_at})
+        for b in s.exec(select(SshBackup)).all():
+            status = freshness(b.enabled, b.schedule_cron, b.last_run_status, b.last_success_at)
+            for sid in json.loads(b.service_ids or "[]"):
+                add(sid, {"kind": "machine", "id": b.id, "name": b.name, "status": status,
+                          "last_success_at": b.last_success_at})
         for rec in s.exec(select(BackupRecord)).all():
             if not rec.last_verified_at:
                 status = "never"

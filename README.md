@@ -19,6 +19,18 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **VLAN colour coding** — up to 6 colours distinguish network segments at a glance
 - **UniFi enrichment** — overlays UniFi client/device data (signal strength, model) onto discovered hosts
 
+### Racks
+- **Your rack, drawn to the U.** 19″ and 10″ racks, 1–48U, numbered from the bottom or the top, placed side by side on a canvas
+- **Faceplates**: a catalog of front panels drawn as SVG: 1U/2U/4U servers, mini PCs, Raspberry Pis, 8/16/24/48-port switches, routers, copper and fibre patch panels, rack and desktop NAS, UPS, PDU, blanks, shelves and cable managers
+- **Shared U slots**: a 12-column grid lets half, third, quarter and sixth-width gear share one U
+- **Drag and drop**: drag discovered devices or accessories from the side tray into a rack. A drop snaps to the nearest free slot (green preview), and a drop with no room shows red. Drag gear to move it, within a rack or to another one.
+- **Live status**: each device's light follows its monitors (any monitor down = red), or its last scan when it has none. It can also be pinned green, red or grey.
+- **Patch mode**: drag from one port to another, or click both, to cable them. Copper and fibre/DAC are drawn differently, with colours, labels and notes. A patch panel port takes two cables (front and back).
+- **Import UniFi links**: turns the wired links UniFi reports (which switch port each device is on, and device uplinks) into cables between racked devices. Re-running it only adds what's missing.
+- **Ports**: per device, editable: label, RJ45/SFP/SFP+, and position (drag on an enlarged plate, with snapping and arrow-key nudging)
+- **PNG export** of the whole layout, and **autosave** (or save by hand / Ctrl+S)
+- The rack view's design follows [Homelable](https://github.com/Pouzor/homelable)'s rack canvas (MIT licence). The geometry and faceplate catalog are adapted from it.
+
 ### Service Inventory
 - **Track every self-hosted service** — host, platform (Docker/VM/LXC/bare metal), IP, port, protocol, VLAN, access URL, notes
 - **Access flags** — behind reverse proxy, behind SSO (Authentik), internet-facing; highlights public services without SSO
@@ -27,6 +39,10 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Discovery** — suggests services from running Docker containers (via Portainer) and device port scans; review, edit and add in bulk
 - **Linked pieces**: creating a service can also create its health monitor and a vault entry for its login. **SSH services** (protocol `ssh`, or any `tcp` service on port 22) are added to the Terminal using that login.
 - **Docker containers**: link a service to its container (Platform: docker). The service shows the live container state, and clicking it gives start / stop / restart and logs through Portainer. The Docker page shows each container's service, with **+ Service** to add unlinked ones.
+- **Stacks** (admin): every Portainer stack across all your Portainer connections, with:
+  - its environment, source (Git branch/tag or Portainer's web editor) and running containers
+  - its **environment variables** (hidden until shown, copy one or copy all as `.env`) and its compose file
+  - **Redeploy**: Git stacks re-pull their branch or tag, and web-editor stacks re-apply their compose file. Pulling the latest images is optional. The stack's environment variables are always kept, and BaumLab's own stack can be redeployed safely.
 - **Lifecycle status** — active / planned / decommissioned (with date), so retired services stay in the history
 - **Credentials pointer** — link each service to its Vaultwarden item (BaumLab never stores the secret)
 - **Export to PDF** — printer-friendly inventory with check-off boxes for auditing what you actually have running
@@ -43,6 +59,20 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Quick scan** — common, top-100, or top-1000 port presets
 - **Deep scan** — nmap NSE scripts extract SSL certificates, TLS cipher suites, HTTP server headers and page titles, SMB security negotiation details
 - **Per-device on-demand** — trigger a port scan from the Devices page for any host
+
+### Nmap (admin)
+- **Scan types**:
+  - discovery: host discovery sweep, traceroute
+  - ports: quick ports, top 1000 + versions, all 65535 TCP ports, top UDP ports
+  - deeper looks: services with default scripts, OS detection, TLS / certificate audit, web servers, Windows / SMB
+  - security: known-vulnerability scripts, firewall (ACK) check
+  - custom
+- **Options**: ports, speed (T2–T5), assume hosts are up (`-Pn`), and advanced nmap options. Advanced options that write or read files or pick random internet targets are refused, as is the `dos` script category. A preview shows the exact command.
+- **Live output** while the scan runs, and a **Stop** button
+- **Results**: hosts with hostnames, MAC/vendor, OS guesses, ports with versions and script output, and traceroute hops
+- **Changes since the last run** of the same scan: new or vanished hosts, ports opened or closed, service versions changed
+- **Add to Devices**: discovered hosts go straight onto the Devices page
+- **History** of the last 200 scans, with the raw nmap XML to download
 
 ### External Scanning
 - **Public IP detection** — fetch the server's external IP
@@ -98,6 +128,18 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   - **Weekly verification** (and a Verify button): the newest kit is downloaded and checked end to end — archive integrity, every data copy and dump, the compose file, and that the current passphrase still opens its secrets
 - **Container jobs**: archive Docker volumes and bind mounts, optional PostgreSQL / MySQL dump, optionally stop containers for a consistent copy (restarted before the upload), cron schedules and retention
 - **Stack backups** for disaster recovery: a compose project's named volumes, its environment (encrypted) and the repo it deploys from
+- **Machine backups over SSH**, for machines with no Docker or Portainer (a dedicated nginx proxy, a Pi, a VPS):
+  - it uses a host from the Terminal page, so the login stays in the vault and the host key stays pinned
+  - the chosen folders are archived on the machine with `tar` and streamed back, so nothing needs installing there
+  - sudo reads root-owned files: passwordless if allowed, otherwise with the SSH password
+  - **Service profiles** describe what runs on a machine: its paths, files to leave out, database dumps, commands to stop and start it around the copy, and what to run after a restore. A backup stacks as many as the box runs (e.g. nginx + WordPress), plus its own extra paths.
+    - Built-in profiles: nginx, Nginx Proxy Manager, WordPress (database dump using the login in `wp-config.php`), Apache, Caddy, Traefik, Let's Encrypt, Docker Compose app, MySQL/MariaDB, PostgreSQL, Pi-hole, WireGuard, all of /etc. They're kept up to date by BaumLab; duplicate one to change it.
+    - Your own profiles can use `{{variables}}`, such as a site folder or a database password. Secret ones are stored encrypted and shown as `<name>` in logs. Profiles can be exported and imported as JSON files.
+    - Backups link to their profiles, so improving a profile improves every backup that uses it. Order: dumps first, then before-commands, the copy, and after-commands in reverse.
+  - **Check paths** confirms each path exists and shows its size before you save
+  - optional commands run before and after (e.g. stop / start a service)
+  - optionally saves system info (OS, installed packages, enabled services, crontab, network, disks) for rebuilding the box
+  - restore goes into a side folder to compare against, or back over the originals
 - **Destinations**: Backblaze B2, SMB / NAS, SFTP, local folder (via rclone; credentials stay encrypted and are only handed to rclone while it runs). Passwords and keys can live in the **vault** instead: the destination links to a vault entry, the secret is read only while rclone runs, each use is audited, and an existing destination's password can be moved into the vault with one click. SFTP can use a private key stored in the vault. Backblaze B2 needs only the Key ID and Application key: the bucket is picked from a list of the buckets that key can reach, with an optional folder inside it, and Test names a rejected key, a bucket the key can't see, or a missing permission (such as deleteFiles for retention).
 - **Vault backup**: the whole vault, encrypted with the recovery passphrase, on a schedule to any destination (plus an on-demand encrypted download). Readable without BaumLab with the included `decrypt-secrets.py`; restores into BaumLab (existing entries are left alone)
 - **Restore**: pick an archive and restore volumes and/or the database. For stacks: restore volumes and view the saved `.env` to redeploy in Portainer

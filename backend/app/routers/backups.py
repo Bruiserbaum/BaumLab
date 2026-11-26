@@ -9,7 +9,7 @@ from pydantic import BaseModel, field_validator
 from sqlmodel import Session, select
 
 from ..database import get_session
-from ..models.backup import BackupDestination, BackupJob, BackupRecord, BackupRun, BackupStack, RecoveryKit
+from ..models.backup import BackupDestination, BackupJob, BackupRecord, BackupRun, BackupStack, RecoveryKit, SshBackup
 from ..models.service import Service
 from ..models.user import User
 from ..models.vault import VaultAudit, VaultEntry
@@ -95,6 +95,7 @@ def _dest_dict(d: BackupDestination, session: Session) -> dict:
     used = len(session.exec(select(BackupJob).where(BackupJob.destination_id == d.id)).all()) + \
            len(session.exec(select(BackupStack).where(BackupStack.destination_id == d.id)).all()) + \
            len(session.exec(select(RecoveryKit).where(RecoveryKit.destination_id == d.id)).all()) + \
+           len(session.exec(select(SshBackup).where(SshBackup.destination_id == d.id)).all()) + \
            (1 if vault_backup.settings().get("destination_id") == d.id else 0)
     cfg = st.dest_config(d)
     entry = session.get(VaultEntry, int(cfg["credential_id"])) if cfg.get("credential_id") else None
@@ -175,7 +176,7 @@ def destination_to_vault(dest_id: int, user: User = Depends(require_admin), sess
 def delete_destination(dest_id: int, session: Session = Depends(get_session)):
     d = _get(session, BackupDestination, dest_id, "Destination")
     if _dest_dict(d, session)["used_by"]:
-        raise HTTPException(status_code=409, detail="Destination is used by backup jobs, stacks, recovery kits or the vault backup")
+        raise HTTPException(status_code=409, detail="Destination is used by backup jobs, stacks, recovery kits, machine backups or the vault backup")
     session.delete(d)
     session.commit()
     return {"ok": True}

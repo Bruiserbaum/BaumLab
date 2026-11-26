@@ -28,6 +28,9 @@ import VulnScanPage from './pages/VulnScanPage'
 import SyslogPage from './pages/SyslogPage'
 import PortainerPage from './pages/PortainerPage'
 import MailRelayPage from './pages/MailRelayPage'
+import RacksPage from './pages/racks/RacksPage'
+import StacksPage from './pages/StacksPage'
+import NmapPage from './pages/NmapPage'
 import './styles.css'
 
 function App() {
@@ -75,6 +78,7 @@ function App() {
 
           <div className="nav-section">Network</div>
           <NavLink to="/map">Network Map</NavLink>
+          <NavLink to="/racks">Racks</NavLink>
           <NavLink to="/devices">Devices</NavLink>
           <NavLink to="/unifi">UniFi</NavLink>
           <NavLink to="/syslog">Syslog</NavLink>
@@ -84,6 +88,7 @@ function App() {
           {isAdmin && <NavLink to="/vault">Vault</NavLink>}
           <NavLink to="/monitors">Monitors</NavLink>
           <NavLink to="/portainer">Docker</NavLink>
+          {isAdmin && <NavLink to="/stacks">Stacks</NavLink>}
           {isAdmin && <NavLink to="/backups">Backups</NavLink>}
           {isAdmin && <NavLink to="/mail-relay">Mail relay</NavLink>}
 
@@ -91,6 +96,7 @@ function App() {
           <NavLink to="/external-scan">External Scan</NavLink>
           <NavLink to="/target-scan">Target Scan</NavLink>
           <NavLink to="/vuln-scan">Vuln Scan</NavLink>
+          {isAdmin && <NavLink to="/nmap">Nmap</NavLink>}
           <NavLink to="/certificates">Certificates</NavLink>
 
           <div className="nav-section">Tools</div>
@@ -135,6 +141,7 @@ function App() {
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/map" element={<NetworkMapPage />} />
+            <Route path="/racks" element={<RacksPage />} />
             <Route path="/launchpad" element={<LaunchpadPage />} />
             <Route path="/certificates" element={<CertificatesPage />} />
             <Route path="/devices" element={<DevicesPage />} />
@@ -152,8 +159,10 @@ function App() {
             <Route path="/target-scan" element={<TargetScanPage />} />
             <Route path="/unifi" element={<UniFiPage />} />
             <Route path="/vuln-scan" element={<VulnScanPage />} />
+            <Route path="/nmap" element={<NmapPage />} />
             <Route path="/syslog" element={<SyslogPage />} />
             <Route path="/portainer" element={<PortainerPage />} />
+            <Route path="/stacks" element={<StacksPage />} />
             <Route path="/mail-relay" element={<MailRelayPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
