@@ -20,6 +20,7 @@ from .routers import backups as backups_router, alerts as alerts_router, recover
 from .routers import certs as certs_router, dashboard as dashboard_router
 from .routers import icons as icons_router, launchpad as launchpad_router, terminal as terminal_router
 from .routers import system as system_router, mail_relay as mail_relay_router, racks as racks_router
+from .routers import portainer_stacks as portainer_stacks_router
 from .services import git_sync, updater, repo_tracker, backup_schedule, alerts, certs, integrity, log_collector, openvas_setup
 from .services import mail_relay
 from .services.syslog_listener import trim as trim_syslog
@@ -28,7 +29,7 @@ from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.16.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.17.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -280,6 +281,7 @@ app.include_router(terminal_router.ws_router)
 app.include_router(system_router.router)
 app.include_router(mail_relay_router.router)
 app.include_router(racks_router.router)
+app.include_router(portainer_stacks_router.router)
 
 
 @app.get("/api/health")

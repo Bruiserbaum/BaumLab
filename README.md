@@ -39,6 +39,10 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Discovery** — suggests services from running Docker containers (via Portainer) and device port scans; review, edit and add in bulk
 - **Linked pieces**: creating a service can also create its health monitor and a vault entry for its login. **SSH services** (protocol `ssh`, or any `tcp` service on port 22) are added to the Terminal using that login.
 - **Docker containers**: link a service to its container (Platform: docker). The service shows the live container state, and clicking it gives start / stop / restart and logs through Portainer. The Docker page shows each container's service, with **+ Service** to add unlinked ones.
+- **Stacks** (admin): every Portainer stack across all your Portainer connections, with:
+  - its environment, source (Git branch/tag or Portainer's web editor) and running containers
+  - its **environment variables** (hidden until shown, copy one or copy all as `.env`) and its compose file
+  - **Redeploy**: Git stacks re-pull their branch or tag, and web-editor stacks re-apply their compose file. Pulling the latest images is optional. The stack's environment variables are always kept, and BaumLab's own stack can be redeployed safely.
 - **Lifecycle status** — active / planned / decommissioned (with date), so retired services stay in the history
 - **Credentials pointer** — link each service to its Vaultwarden item (BaumLab never stores the secret)
 - **Export to PDF** — printer-friendly inventory with check-off boxes for auditing what you actually have running
