@@ -28,6 +28,7 @@ import VulnScanPage from './pages/VulnScanPage'
 import SyslogPage from './pages/SyslogPage'
 import PortainerPage from './pages/PortainerPage'
 import MailRelayPage from './pages/MailRelayPage'
+import RacksPage from './pages/racks/RacksPage'
 import './styles.css'
 
 function App() {
@@ -75,6 +76,7 @@ function App() {
 
           <div className="nav-section">Network</div>
           <NavLink to="/map">Network Map</NavLink>
+          <NavLink to="/racks">Racks</NavLink>
           <NavLink to="/devices">Devices</NavLink>
           <NavLink to="/unifi">UniFi</NavLink>
           <NavLink to="/syslog">Syslog</NavLink>
@@ -135,6 +137,7 @@ function App() {
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/map" element={<NetworkMapPage />} />
+            <Route path="/racks" element={<RacksPage />} />
             <Route path="/launchpad" element={<LaunchpadPage />} />
             <Route path="/certificates" element={<CertificatesPage />} />
             <Route path="/devices" element={<DevicesPage />} />

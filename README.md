@@ -19,6 +19,18 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **VLAN colour coding** — up to 6 colours distinguish network segments at a glance
 - **UniFi enrichment** — overlays UniFi client/device data (signal strength, model) onto discovered hosts
 
+### Racks
+- **Your rack, drawn to the U.** 19″ and 10″ racks, 1–48U, numbered from the bottom or the top, placed side by side on a canvas
+- **Faceplates**: a catalog of front panels drawn as SVG: 1U/2U/4U servers, mini PCs, Raspberry Pis, 8/16/24/48-port switches, routers, copper and fibre patch panels, rack and desktop NAS, UPS, PDU, blanks, shelves and cable managers
+- **Shared U slots**: a 12-column grid lets half, third, quarter and sixth-width gear share one U
+- **Drag and drop**: drag discovered devices or accessories from the side tray into a rack. A drop snaps to the nearest free slot (green preview), and a drop with no room shows red. Drag gear to move it, within a rack or to another one.
+- **Live status**: each device's light follows its monitors (any monitor down = red), or its last scan when it has none. It can also be pinned green, red or grey.
+- **Patch mode**: drag from one port to another, or click both, to cable them. Copper and fibre/DAC are drawn differently, with colours, labels and notes. A patch panel port takes two cables (front and back).
+- **Import UniFi links**: turns the wired links UniFi reports (which switch port each device is on, and device uplinks) into cables between racked devices. Re-running it only adds what's missing.
+- **Ports**: per device, editable: label, RJ45/SFP/SFP+, and position (drag on an enlarged plate, with snapping and arrow-key nudging)
+- **PNG export** of the whole layout, and **autosave** (or save by hand / Ctrl+S)
+- The rack view's design follows [Homelable](https://github.com/Pouzor/homelable)'s rack canvas (MIT licence). The geometry and faceplate catalog are adapted from it.
+
 ### Service Inventory
 - **Track every self-hosted service** — host, platform (Docker/VM/LXC/bare metal), IP, port, protocol, VLAN, access URL, notes
 - **Access flags** — behind reverse proxy, behind SSO (Authentik), internet-facing; highlights public services without SSO

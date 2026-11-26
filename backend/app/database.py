@@ -14,6 +14,7 @@ from .models import cert as _cert_models  # noqa: F401
 from .models import bookmark as _bookmark_models  # noqa: F401
 from .models import terminal as _terminal_models  # noqa: F401
 from .models import mail_relay as _mail_relay_models  # noqa: F401
+from .models import rack as _rack_models  # noqa: F401
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/baumlab.db")
 
