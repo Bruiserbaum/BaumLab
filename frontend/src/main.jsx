@@ -1,40 +1,43 @@
-import React, { useEffect, useState } from 'react'
+import React, { lazy, Suspense, useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter, Routes, Route, NavLink, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { AuthProvider, useAuth } from './auth'
 import LoginPage from './pages/LoginPage'
-import DevicesPage from './pages/DevicesPage'
-import MonitorsPage from './pages/MonitorsPage'
-import ServicesPage from './pages/ServicesPage'
-import VaultPage from './pages/VaultPage'
-import ToolsPage from './pages/ToolsPage'
-import ReposPage from './pages/ReposPage'
-import BackupsPage from './pages/backups/BackupsPage'
-import AlertsPage from './pages/AlertsPage'
-import DashboardPage from './pages/DashboardPage'
-import CertificatesPage from './pages/CertificatesPage'
-import LaunchpadPage from './pages/LaunchpadPage'
 import HomePage from './pages/HomePage'
-import TerminalPage from './pages/TerminalPage'
-import HealthPage from './pages/HealthPage'
-import NetworkMapPage from './pages/NetworkMapPage'
-import UsersPage from './pages/UsersPage'
-import SettingsPage from './pages/SettingsPage'
-import ExternalScanPage from './pages/ExternalScanPage'
 import StatusPage from './pages/StatusPage'
-import DownloadsPage from './pages/DownloadsPage'
-import SystemPage from './pages/SystemPage'
-import TargetScanPage from './pages/TargetScanPage'
-import UniFiPage from './pages/UniFiPage'
-import VulnScanPage from './pages/VulnScanPage'
-import SyslogPage from './pages/SyslogPage'
-import PortainerPage from './pages/PortainerPage'
-import MailRelayPage from './pages/MailRelayPage'
-import RacksPage from './pages/racks/RacksPage'
-import StacksPage from './pages/StacksPage'
-import NmapPage from './pages/NmapPage'
 import './styles.css'
+
+
+// Pages load on first visit, so the first screen doesn't wait for every page
+const DevicesPage = lazy(() => import('./pages/DevicesPage'))
+const MonitorsPage = lazy(() => import('./pages/MonitorsPage'))
+const ServicesPage = lazy(() => import('./pages/ServicesPage'))
+const VaultPage = lazy(() => import('./pages/VaultPage'))
+const ToolsPage = lazy(() => import('./pages/ToolsPage'))
+const ReposPage = lazy(() => import('./pages/ReposPage'))
+const BackupsPage = lazy(() => import('./pages/backups/BackupsPage'))
+const AlertsPage = lazy(() => import('./pages/AlertsPage'))
+const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const CertificatesPage = lazy(() => import('./pages/CertificatesPage'))
+const LaunchpadPage = lazy(() => import('./pages/LaunchpadPage'))
+const TerminalPage = lazy(() => import('./pages/TerminalPage'))
+const HealthPage = lazy(() => import('./pages/HealthPage'))
+const NetworkMapPage = lazy(() => import('./pages/NetworkMapPage'))
+const UsersPage = lazy(() => import('./pages/UsersPage'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage'))
+const ExternalScanPage = lazy(() => import('./pages/ExternalScanPage'))
+const DownloadsPage = lazy(() => import('./pages/DownloadsPage'))
+const SystemPage = lazy(() => import('./pages/SystemPage'))
+const TargetScanPage = lazy(() => import('./pages/TargetScanPage'))
+const UniFiPage = lazy(() => import('./pages/UniFiPage'))
+const VulnScanPage = lazy(() => import('./pages/VulnScanPage'))
+const SyslogPage = lazy(() => import('./pages/SyslogPage'))
+const PortainerPage = lazy(() => import('./pages/PortainerPage'))
+const MailRelayPage = lazy(() => import('./pages/MailRelayPage'))
+const RacksPage = lazy(() => import('./pages/racks/RacksPage'))
+const StacksPage = lazy(() => import('./pages/StacksPage'))
+const NmapPage = lazy(() => import('./pages/NmapPage'))
 
 function App() {
   const { token, user, logout, isAdmin, authChecking } = useAuth()
@@ -145,6 +148,7 @@ function App() {
         </nav>
         <main className="content">
           <PageBoundary>
+          <Suspense fallback={<p style={{ color: 'var(--text-muted)' }}>Loading…</p>}>
           <Routes>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/map" element={<NetworkMapPage />} />
@@ -175,6 +179,7 @@ function App() {
             <Route path="/downloads" element={<DownloadsPage />} />
             <Route path="/system" element={<SystemPage />} />
           </Routes>
+          </Suspense>
           </PageBoundary>
           <KeptTerminal />
         </main>
@@ -193,7 +198,7 @@ function KeptTerminal() {
   const [opened, setOpened] = useState(false)
   useEffect(() => { if (visible) setOpened(true) }, [visible])
   if (!opened) return null
-  return <ErrorBoundary resetKey={pathname}><TerminalPage visible={visible} /></ErrorBoundary>
+  return <ErrorBoundary resetKey={pathname}><Suspense fallback={null}><TerminalPage visible={visible} /></Suspense></ErrorBoundary>
 }
 
 /** One page crashing shows an error in its place; navigating away clears it. */
