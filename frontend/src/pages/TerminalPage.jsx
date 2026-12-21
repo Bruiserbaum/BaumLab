@@ -351,7 +351,8 @@ function HostForm({ api, initial, onSaved, onClose }) {
   )
 }
 
-export default function TerminalPage() {
+/** Stays mounted once opened (see KeptTerminal in main.jsx), so its sessions survive leaving the page. */
+export default function TerminalPage({ visible = true }) {
   const api = useApi()
   const { isAdmin } = useAuth()
   const [hosts, setHosts] = useState(null)
@@ -375,7 +376,7 @@ export default function TerminalPage() {
 
   // Links from the Services page: ?host=<id> opens a tab, ?service=<id> starts "Add host" pre-filled
   useEffect(() => {
-    if (!hosts) return
+    if (!hosts || !visible) return
     const hostId = Number(params.get('host'))
     const serviceId = Number(params.get('service'))
     if (hostId) {
@@ -389,7 +390,7 @@ export default function TerminalPage() {
       }).catch(() => {})
       setParams({})
     }
-  }, [hosts])
+  }, [hosts, visible, params])
   useEffect(() => {
     if (showLog) call(api, `${API}/sessions?limit=50`).then(setSessions).catch(() => {})
   }, [showLog, tabs.length])
@@ -435,7 +436,7 @@ export default function TerminalPage() {
   const shown = hosts.filter(h => !filter || `${h.name} ${h.address} ${h.username}`.toLowerCase().includes(filter.toLowerCase()))
 
   return (
-    <div style={{ display: 'flex', gap: 16, height: 'calc(100vh - 48px)' }}>
+    <div style={{ display: visible ? 'flex' : 'none', gap: 16, height: 'calc(100vh - 48px)' }}>
       {/* ── Hosts ── */}
       <aside style={{ width: 260, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -500,7 +501,7 @@ export default function TerminalPage() {
           </div>
         )}
         {tabs.map(t => (
-          <TerminalTab key={t.id} api={api} tab={t} active={t.id === activeId} onStatus={setTabStatus} onHostKeyReset={resetHostKey} />
+          <TerminalTab key={t.id} api={api} tab={t} active={visible && t.id === activeId} onStatus={setTabStatus} onHostKeyReset={resetHostKey} />
         ))}
         {showLog && (
           <div style={{ maxHeight: 200, overflowY: 'auto', borderTop: '1px solid var(--border)', background: 'var(--bg)' }}>

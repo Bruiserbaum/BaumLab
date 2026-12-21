@@ -155,7 +155,7 @@ function App() {
             <Route path="/services" element={<ServicesPage />} />
             <Route path="/vault" element={<VaultPage />} />
             <Route path="/tools" element={<ToolsPage />} />
-            <Route path="/terminal" element={<TerminalPage />} />
+            <Route path="/terminal" element={null} />   {/* rendered by KeptTerminal below */}
             <Route path="/health" element={<HealthPage />} />
             <Route path="/repos" element={<ReposPage />} />
             <Route path="/backups" element={<BackupsPage />} />
@@ -176,10 +176,24 @@ function App() {
             <Route path="/system" element={<SystemPage />} />
           </Routes>
           </PageBoundary>
+          <KeptTerminal />
         </main>
       </div>
     </BrowserRouter>
   )
+}
+
+/**
+ * The terminal is mounted once it has been opened and then only hidden when you go elsewhere.
+ * Unmounting it would close every SSH session, so an update keeps running while you use other pages.
+ */
+function KeptTerminal() {
+  const { pathname } = useLocation()
+  const visible = pathname === '/terminal'
+  const [opened, setOpened] = useState(false)
+  useEffect(() => { if (visible) setOpened(true) }, [visible])
+  if (!opened) return null
+  return <ErrorBoundary resetKey={pathname}><TerminalPage visible={visible} /></ErrorBoundary>
 }
 
 /** One page crashing shows an error in its place; navigating away clears it. */

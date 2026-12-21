@@ -53,7 +53,7 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Per-target intervals** — configure each monitor independently (seconds granularity)
 - **Live results** — latency, status code, up/down history
 - **Overall status roll-up** — Operational / Degraded / Outage / Unknown
-- **Public status page** (`/status`, linked from the sidebar and the Monitors page) — unauthenticated read-only view embeddable in dashboards (e.g. BaumDash Status tab). Lists each monitor with its checked port, its **external port** (router forward / reverse proxy, set on the monitor) and, for Docker services, the **container port** it is published from. Monitors can be hidden from it individually; hosts and failure reasons are never shown.
+- **Public status page** (`/status`, linked from the sidebar and the Monitors page) — unauthenticated read-only view embeddable in dashboards (e.g. BaumDash Status tab). Lists each monitor with its checked port, its **external port** (router forward / reverse proxy, set on the monitor) and, for Docker services, the **container port** it is published from. Monitors can be hidden from it individually; hosts and failure reasons are never shown. It is served by the UI container on the **UI port** (`UI_PORT`, default **3100**), so the link is `http://<server>:3100/status`; the Monitors page shows the full address for the browser you're in, with a copy button (through NPM it shows the proxy's domain instead). The API on 8100 only serves the data (`/api/status/public`).
 
 ### Port Scanning
 - **Quick scan** — common, top-100, or top-1000 port presets
@@ -150,7 +150,8 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 - **Browser SSH** to your machines with **multiple tabs** (xterm.js): colours, resizing, clickable links, reconnect without losing scrollback
 - **Hosts** can be picked from discovered devices and linked to services. Passwords and private keys are stored in the **vault**, decrypted only while connecting, and every use is audited.
 - **Host keys pinned on first connect**: if a host's key changes, BaumLab refuses to connect (before sending any credentials) until you confirm
-- Admin-only, locked with the vault; session log of who connected where and when; idle sessions close after an hour
+- **Sessions survive moving around BaumLab**: leave the Terminal for another page and the tabs keep running (an update keeps going, its output keeps collecting in the scrollback); come back and they're still there. A session ends after an hour with no keystrokes *and* no output, and a browser **reload** or closing the tab still ends it — for something that must outlive the browser, run `tmux` on the host and reattach to it
+- Admin-only, locked with the vault; session log of who connected where and when
 - **Works behind any proxy**: if a WebSocket can't get through, the terminal switches to HTTP streaming on its own (and remembers that for this browser). WebSockets are still a little snappier, so if you can:
 - Behind Nginx Proxy Manager, turn on **Websockets Support** for the BaumLab proxy host. If the host has its own `location / { … }` block in the Advanced tab (as the Authentik forward-auth setup does), that toggle no longer applies. Add these lines inside that block, next to `proxy_pass`:
   ```nginx

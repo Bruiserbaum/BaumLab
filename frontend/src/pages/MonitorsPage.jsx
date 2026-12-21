@@ -1,6 +1,35 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import { useApi } from '../auth'
 
+/**
+ * Link to the public status page, plus its full address so it can be pasted anywhere.
+ * The address is whatever this browser used to reach BaumLab: http://server:3100/status on
+ * the UI port, or the proxy's domain when it is reached through NPM.
+ */
+function PublicStatusLink() {
+  const url = `${window.location.origin}/status`
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url)   // needs https or localhost; the address is selectable otherwise
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch { /* not allowed here — the address is still shown to select and copy */ }
+  }
+  return (
+    <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, minWidth: 0 }}>
+      <a href="/status" target="_blank" rel="noreferrer"
+        title="Public page, no sign-in needed. Lists the monitors marked “On status page”, without their hosts or errors.">
+        Open public status page ↗
+      </a>
+      <code style={{ color: 'var(--text-muted)', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{url}</code>
+      <button className="secondary" style={{ fontSize: 11, padding: '1px 8px', flexShrink: 0 }} onClick={copy}>
+        {copied ? 'Copied' : 'Copy link'}
+      </button>
+    </span>
+  )
+}
+
 const API = '/api'
 const PROTOCOLS = ['icmp', 'tcp', 'http', 'https']
 const REFRESH_MS = 30_000
@@ -148,10 +177,7 @@ export default function MonitorsPage() {
           {showForm && editId == null ? 'Cancel' : '+ Add Monitor'}
         </button>
         <button className="secondary" onClick={load}>Refresh</button>
-        <a href="/status" target="_blank" rel="noreferrer" style={{ marginLeft: 'auto', fontSize: 13 }}
-          title="Public page, no sign-in needed. Lists the monitors marked “On status page”, without their hosts or errors.">
-          Open public status page ↗
-        </a>
+        <PublicStatusLink />
       </div>
 
       {/* ── Add / Edit form ────────────────────────────────────── */}

@@ -3,8 +3,8 @@ HTTP fallback for the web terminal, for when a reverse proxy won't pass WebSocke
 
 Output streams back on one long-lived HTTP response (newline-delimited JSON, unbuffered through
 nginx via X-Accel-Buffering); keystrokes and resizes arrive as small POSTs. Sessions live here
-between requests and are closed when the browser goes away, the shell exits, or nobody types
-for IDLE_TIMEOUT.
+between requests and are closed when the browser goes away, the shell exits, or neither typing
+nor output has happened for IDLE_TIMEOUT.
 """
 import asyncio
 import base64
@@ -19,7 +19,7 @@ from . import ssh
 READER_GRACE = 60          # close a session this long after its last stream reader disconnected
 HEARTBEAT = 15             # keep proxies from timing out a quiet stream
 QUEUE_MAX = 2000           # output chunks buffered; a full queue pauses reading from SSH (backpressure)
-IDLE_TIMEOUT = 60 * 60      # same as the WebSocket terminal: an hour without keystrokes
+IDLE_TIMEOUT = 60 * 60      # same as the WebSocket terminal: an hour with neither keystrokes nor output
 
 
 @dataclass
@@ -33,7 +33,7 @@ class Relay:
     queue: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(maxsize=QUEUE_MAX))
     readers: int = 0
     last_seen: float = field(default_factory=time.monotonic)
-    last_input: float = field(default_factory=time.monotonic)
+    last_activity: float = field(default_factory=time.monotonic)   # last keystroke or output chunk
     closed: bool = False
     task: Optional[asyncio.Task] = None
 
@@ -73,6 +73,7 @@ async def _pump(relay: Relay, end_session):
             data = await relay.process.stdout.read(65536)
             if not data:
                 break
+            relay.last_activity = time.monotonic()
             await relay.queue.put({"t": "o", "d": base64.b64encode(data).decode()})
     except asyncio.CancelledError:
         return
@@ -121,7 +122,7 @@ async def stream(relay: Relay):
 
 
 def send_input(relay: Relay, data: str):
-    relay.last_input = time.monotonic()
+    relay.last_activity = time.monotonic()
     relay.process.stdin.write(data.encode())
 
 
@@ -136,5 +137,5 @@ async def _reap(end_session):
         for relay in list(_relays.values()):
             if relay.readers == 0 and now - relay.last_seen > READER_GRACE:
                 close(relay, "browser closed", end_session)
-            elif now - relay.last_input > IDLE_TIMEOUT:
+            elif now - relay.last_activity > IDLE_TIMEOUT:
                 close(relay, "idle timeout", end_session)

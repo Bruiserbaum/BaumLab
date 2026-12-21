@@ -4,6 +4,7 @@ WebSocket that relays an interactive PTY between xterm.js and the remote shell.
 """
 import asyncio
 import json
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -27,7 +28,7 @@ router = APIRouter(prefix="/api/terminal", tags=["terminal"],
                    dependencies=[Depends(require_admin), Depends(vault.require_unlocked)])
 ws_router = APIRouter()   # authenticated by single-use ticket instead of the bearer header
 
-IDLE_TIMEOUT = 60 * 60    # close a session after an hour without keystrokes
+IDLE_TIMEOUT = 60 * 60    # close a session after an hour with neither keystrokes nor output
 
 
 def _host_dict(h: SshHost, session: Session) -> dict:
@@ -212,21 +213,29 @@ async def terminal_ws(websocket: WebSocket, host_id: int, ticket: str = "", cols
                                             encoding=None)
         await send_json({"type": "connected", "host": host.name, "fingerprint": ssh.fingerprint(host.host_key)})
 
+        # Output counts as activity: a long update that prints but gets no keystrokes is not idle
+        last_activity = [time.monotonic()]
+
         async def pump_out():
             while True:
                 data = await process.stdout.read(65536)
                 if not data:
                     return "remote shell exited"
+                last_activity[0] = time.monotonic()
                 await websocket.send_bytes(data)
 
         async def pump_in():
             while True:
-                try:
-                    msg = await asyncio.wait_for(websocket.receive(), timeout=IDLE_TIMEOUT)
-                except asyncio.TimeoutError:
+                left = IDLE_TIMEOUT - (time.monotonic() - last_activity[0])
+                if left <= 0:
                     return "idle timeout"
+                try:
+                    msg = await asyncio.wait_for(websocket.receive(), timeout=left)
+                except asyncio.TimeoutError:
+                    continue          # re-check: output may have arrived in the meantime
                 if msg["type"] == "websocket.disconnect":
                     return "browser closed"
+                last_activity[0] = time.monotonic()
                 if msg.get("bytes"):
                     process.stdin.write(msg["bytes"])
                 elif msg.get("text"):
