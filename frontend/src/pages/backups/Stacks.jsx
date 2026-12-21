@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useAuth } from '../../auth'
 import { API, CRON_PRESETS, Field, Modal, StatusBadge, ago, apiJson, fmtBytes, fullDate, ServicePicker } from './common'
 
 const blankStack = {
@@ -118,6 +119,7 @@ function StackForm({ api, initial, destinations, services, onSaved, onCancel, no
 }
 
 function StackArchives({ api, stack, onClose, notify }) {
+  const { isAdmin } = useAuth()
   const [archives, setArchives] = useState(null)
   const [error, setError] = useState('')
   const [env, setEnv] = useState(null)
@@ -156,8 +158,8 @@ function StackArchives({ api, stack, onClose, notify }) {
                 <td>{fmtBytes(a.size)}</td>
                 <td style={{ fontSize: 12 }}>{fullDate(a.modified)}</td>
                 <td style={{ display: 'flex', gap: 4 }}>
-                  <button className="secondary" onClick={() => showEnv(a.name)}>View .env</button>
-                  <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => restore(a.name)}>Restore volumes</button>
+                  {isAdmin && <button className="secondary" onClick={() => showEnv(a.name)}>View .env</button>}
+                  {isAdmin && <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => restore(a.name)}>Restore volumes</button>}
                 </td>
               </tr>
             ))}

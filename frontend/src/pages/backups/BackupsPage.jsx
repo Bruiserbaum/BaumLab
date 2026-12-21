@@ -22,7 +22,8 @@ const TABS = [
 
 export default function BackupsPage() {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canUse } = useAuth()
+  const allowed = canUse('backups')
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') || 'overview'
   const [status, setStatus] = useState(null)
@@ -40,11 +41,11 @@ export default function BackupsPage() {
   }
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!allowed) return
     apiJson(api, `${API}/status`).then(setStatus).catch(e => setStatus({ docker: false, error: e.message }))
     loadDestinations()
     apiJson(api, '/api/services/').then(list => setServices(list.filter(s => s.status !== 'decommissioned'))).catch(() => {})
-  }, [isAdmin])
+  }, [allowed])
 
   // Arriving from the Services page ("set up a backup job next"): open a job form for that service
   useEffect(() => {
@@ -56,7 +57,7 @@ export default function BackupsPage() {
     }
   }, [services])
 
-  if (!isAdmin) return <div><h1>Backups</h1><p style={{ color: 'var(--text-muted)' }}>Admin access required.</p></div>
+  if (!allowed) return <div><h1>Backups</h1><p style={{ color: 'var(--text-muted)' }}>This needs the Backups permission — ask an admin.</p></div>
 
   const shared = { api, notify: setNotice, destinations, services }
 
@@ -82,7 +83,7 @@ export default function BackupsPage() {
       )}
 
       <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--border)', marginBottom: 16 }}>
-        {TABS.map(([id, label]) => (
+        {(isAdmin ? TABS : TABS.filter(([id]) => id !== 'import')).map(([id, label]) => (
           <button key={id} onClick={() => setTab(id)}
             style={{ background: 'none', border: 'none', borderBottom: `2px solid ${tab === id ? 'var(--accent)' : 'transparent'}`,
               borderRadius: 0, color: tab === id ? 'var(--text)' : 'var(--text-muted)', padding: '8px 12px' }}>
@@ -106,7 +107,7 @@ export default function BackupsPage() {
       {tab === 'machines' && <Machines {...shared} openRun={f => { setHistoryFilter(f); setTab('history') }} />}
       {tab === 'destinations' && <Destinations {...shared} reload={loadDestinations} />}
       {tab === 'history' && <History api={api} notify={setNotice} filter={historyFilter} setFilter={setHistoryFilter} openRunLog={setRunLogId} />}
-      {tab === 'import' && <ImportTab api={api} notify={setNotice} onImported={() => { loadDestinations(); setTab('jobs') }} />}
+      {isAdmin && tab === 'import' && <ImportTab api={api} notify={setNotice} onImported={() => { loadDestinations(); setTab('jobs') }} />}
 
       {runLogId && <RunLog api={api} runId={runLogId} onClose={() => setRunLogId(null)} />}
     </div>

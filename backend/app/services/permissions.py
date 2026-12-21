@@ -22,6 +22,7 @@ GRANTABLE = {
     "terminal": "Terminal — SSH shells on your machines",
     "docker": "Docker & Stacks — containers, logs, stack deploys",
     "nmap": "Nmap scans",
+    "backups": "Backups — jobs, stacks, machines and recovery kits (restores stay admin)",
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

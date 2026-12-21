@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useAuth } from '../../auth'
 import { API, Field, apiJson } from './common'
 
 const MASK = '••••••••'
@@ -151,6 +152,7 @@ function DestinationForm({ api, initial, onSaved, onCancel, notify }) {
 }
 
 export default function Destinations({ api, destinations, reload, notify }) {
+  const { isAdmin } = useAuth()
   const [editing, setEditing] = useState(null)
   const [testing, setTesting] = useState({})
 
@@ -179,9 +181,9 @@ export default function Destinations({ api, destinations, reload, notify }) {
       {editing ? (
         <DestinationForm api={api} initial={editing} notify={notify} onCancel={() => setEditing(null)}
           onSaved={d => { setEditing(null); notify({ ok: true, text: `Saved ${d.name}` }); reload() }} />
-      ) : (
+      ) : isAdmin ? (
         <div className="toolbar"><button onClick={() => setEditing({})}>+ New destination</button></div>
-      )}
+      ) : null}
       {destinations.length === 0 && !editing && (
         <div className="card" style={{ color: 'var(--text-muted)', textAlign: 'center' }}>
           No destinations yet. Add Backblaze B2, a NAS share, SFTP or a local folder.
@@ -208,12 +210,12 @@ export default function Destinations({ api, destinations, reload, notify }) {
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: 4 }}>
-                      <button className="secondary" onClick={() => test(d)}>Test</button>
-                      {SECRET_BY_TYPE[d.type] && !d.config.credential_id && d.config[SECRET_BY_TYPE[d.type]] && (
+                      {isAdmin && <button className="secondary" onClick={() => test(d)}>Test</button>}
+                      {isAdmin && SECRET_BY_TYPE[d.type] && !d.config.credential_id && d.config[SECRET_BY_TYPE[d.type]] && (
                         <button className="secondary" onClick={() => toVault(d)} title="Move the stored password / key into the vault">🔒 Move to vault</button>
                       )}
-                      <button className="secondary" onClick={() => setEditing(d)}>✎</button>
-                      <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => remove(d)}>✕</button>
+                      {isAdmin && <button className="secondary" onClick={() => setEditing(d)}>✎</button>}
+                      {isAdmin && <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => remove(d)}>✕</button>}
                     </div>
                   </td>
                 </tr>

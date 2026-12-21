@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useAuth } from '../../auth'
 import { API, CRON_PRESETS, Field, Modal, StatusBadge, ago, apiJson, fmtBytes, fullDate, ServicePicker } from './common'
 
 const blankKit = {
@@ -447,6 +448,7 @@ function RestoreForm({ api, kit, archive, sources, onDone, onCancel }) {
 }
 
 function KitArchives({ api, kit, onClose, notify }) {
+  const { isAdmin } = useAuth()
   const [archives, setArchives] = useState(null)
   const [sources, setSources] = useState([])
   const [error, setError] = useState('')
@@ -471,7 +473,7 @@ function KitArchives({ api, kit, onClose, notify }) {
                 <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{a.name}</td>
                 <td>{fmtBytes(a.size)}</td>
                 <td style={{ fontSize: 12 }}>{fullDate(a.modified)}</td>
-                <td><button className="secondary" onClick={() => setRestoring(a.name)}>Restore…</button></td>
+                <td>{isAdmin && <button className="secondary" onClick={() => setRestoring(a.name)}>Restore…</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -486,6 +488,7 @@ function KitArchives({ api, kit, onClose, notify }) {
 }
 
 export default function Kits({ api, destinations, services, notify, openRun }) {
+  const { isAdmin } = useAuth()
   const [kits, setKits] = useState([])
   const [passphrase, setPassphrase] = useState(null)
   const [editing, setEditing] = useState(null)
@@ -525,8 +528,8 @@ export default function Kits({ api, destinations, services, notify, openRun }) {
 
   return (
     <div>
-      {passphrase && <PassphraseCard api={api} status={passphrase} onChange={setPassphrase} notify={notify} />}
-      <VaultBackupCard api={api} destinations={destinations} passphraseSet={!!passphrase?.set} notify={notify} openRun={openRun} />
+      {isAdmin && passphrase && <PassphraseCard api={api} status={passphrase} onChange={setPassphrase} notify={notify} />}
+      {isAdmin && <VaultBackupCard api={api} destinations={destinations} passphraseSet={!!passphrase?.set} notify={notify} openRun={openRun} />}
       {editing ? (
         <KitForm api={api} initial={editing} destinations={destinations} services={services} notify={notify}
           onCancel={() => setEditing(null)}

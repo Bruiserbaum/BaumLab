@@ -96,7 +96,7 @@ function App() {
           <a href="/status" target="_blank" rel="noreferrer" title="Public status page — opens in a new tab">Status page ↗</a>
           <NavLink to="/portainer">Docker</NavLink>
           {canUse('docker') && <NavLink to="/stacks">Stacks</NavLink>}
-          {isAdmin && <NavLink to="/backups">Backups</NavLink>}
+          {canUse('backups') && <NavLink to="/backups">Backups</NavLink>}
           {isAdmin && <NavLink to="/mail-relay">Mail relay</NavLink>}
 
           <div className="nav-section">Security</div>

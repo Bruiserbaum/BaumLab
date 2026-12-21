@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { useAuth } from '../../auth'
 import { API, Field, Modal, apiJson } from './common'
 
 export const PROFILES_API = `${API}/ssh/profiles`
@@ -126,6 +127,7 @@ function ProfileForm({ api, initial, onSaved, onClose, notify }) {
 }
 
 export default function Profiles({ api, notify, onChanged }) {
+  const { isAdmin } = useAuth()
   const [profiles, setProfiles] = useState([])
   const [open, setOpen] = useState(null)       // profile | {} (new)
   const fileRef = useRef(null)
@@ -197,7 +199,7 @@ export default function Profiles({ api, notify, onChanged }) {
                   <button className="secondary" title="Duplicate" onClick={async () => {
                     try { await apiJson(api, `${PROFILES_API}/${p.id}/duplicate`, { method: 'POST' }); load() } catch (e) { notify({ ok: false, text: e.message }) }
                   }}>⧉</button>
-                  <button className="secondary" title="Export as a file to share or keep" onClick={() => exportProfile(p)}>⇩</button>
+                  {isAdmin && <button className="secondary" title="Export as a file to share or keep" onClick={() => exportProfile(p)}>⇩</button>}
                   {!p.builtin && <button className="secondary" style={{ color: 'var(--red)' }} disabled={p.used_by.length > 0}
                     title={p.used_by.length ? 'In use' : 'Delete'} onClick={() => remove(p)}>✕</button>}
                 </div>

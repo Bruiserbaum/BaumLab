@@ -18,10 +18,12 @@ from ..services import backup_docker as dk
 from ..services import backup_engine, backup_import, backup_schedule, vault, vault_backup
 from ..services import backup_storage as st
 from ..services.auth import get_current_user, require_admin
+from ..services.permissions import require_area
 from ..services.config_service import encrypt
 
 router = APIRouter(prefix="/api/backups", tags=["backups"], dependencies=[Depends(get_current_user)])
 admin = [Depends(require_admin)]
+ops = [Depends(require_area("backups"))]   # routine work an admin can grant (services/permissions.py)
 
 _IDENT = re.compile(r"^[A-Za-z0-9_.@-]+$")      # db / user / container names
 _ARCHIVE = re.compile(r"^[^/\\]+\.tar\.gz$")      # archive file names — no paths
@@ -57,7 +59,7 @@ def _check_cron(cron: Optional[str]):
 
 # ── Status / overview ──────────────────────────────────────────────────────────
 
-@router.get("/status", dependencies=admin)
+@router.get("/status", dependencies=ops)
 def status():
     try:
         rclone = subprocess.run(["rclone", "version"], capture_output=True, text=True, timeout=10).stdout.split("\n")[0]
@@ -72,7 +74,7 @@ def coverage():
     return backup_schedule.coverage()
 
 
-@router.get("/overview", dependencies=admin)
+@router.get("/overview", dependencies=ops)
 def overview(session: Session = Depends(get_session)):
     cov = backup_schedule.coverage()
     services = session.exec(select(Service).where(Service.status != "decommissioned").order_by(Service.name)).all()
@@ -105,7 +107,7 @@ def _dest_dict(d: BackupDestination, session: Session) -> dict:
             "credential_missing": bool(cfg.get("credential_id")) and entry is None}
 
 
-@router.get("/destinations", dependencies=admin)
+@router.get("/destinations", dependencies=ops)
 def list_destinations(session: Session = Depends(get_session)):
     return [_dest_dict(d, session) for d in session.exec(select(BackupDestination).order_by(BackupDestination.name)).all()]
 
@@ -216,12 +218,12 @@ def test_destination(dest_id: int, session: Session = Depends(get_session)):
 
 # ── Docker inventory ───────────────────────────────────────────────────────────
 
-@router.get("/docker/containers", dependencies=admin)
+@router.get("/docker/containers", dependencies=ops)
 def docker_containers():
     return _docker_call(dk.list_containers)
 
 
-@router.get("/docker/stacks", dependencies=admin)
+@router.get("/docker/stacks", dependencies=ops)
 def docker_stacks():
     return _docker_call(dk.detect_compose_stacks)
 
@@ -283,12 +285,12 @@ def _apply_job(j: BackupJob, data: JobIn, session: Session):
     j.retention_days, j.enabled, j.service_ids = data.retention_days, data.enabled, json.dumps(data.service_ids)
 
 
-@router.get("/jobs", dependencies=admin)
+@router.get("/jobs", dependencies=ops)
 def list_jobs(session: Session = Depends(get_session)):
     return [_job_dict(j) for j in session.exec(select(BackupJob).order_by(BackupJob.name)).all()]
 
 
-@router.post("/jobs", dependencies=admin)
+@router.post("/jobs", dependencies=ops)
 def create_job(data: JobIn, session: Session = Depends(get_session)):
     j = BackupJob(name=data.name, destination_id=data.destination_id)
     _apply_job(j, data, session)
@@ -299,7 +301,7 @@ def create_job(data: JobIn, session: Session = Depends(get_session)):
     return _job_dict(j)
 
 
-@router.put("/jobs/{job_id}", dependencies=admin)
+@router.put("/jobs/{job_id}", dependencies=ops)
 def update_job(job_id: int, data: JobIn, session: Session = Depends(get_session)):
     j = _get(session, BackupJob, job_id, "Job")
     _apply_job(j, data, session)
@@ -310,7 +312,7 @@ def update_job(job_id: int, data: JobIn, session: Session = Depends(get_session)
     return _job_dict(j)
 
 
-@router.delete("/jobs/{job_id}", dependencies=admin)
+@router.delete("/jobs/{job_id}", dependencies=ops)
 def delete_job(job_id: int, session: Session = Depends(get_session)):
     j = _get(session, BackupJob, job_id, "Job")
     backup_schedule.unschedule("job", job_id)
@@ -319,7 +321,7 @@ def delete_job(job_id: int, session: Session = Depends(get_session)):
     return {"ok": True}
 
 
-@router.post("/jobs/{job_id}/run", dependencies=admin)
+@router.post("/jobs/{job_id}/run", dependencies=ops)
 def run_job(job_id: int, session: Session = Depends(get_session)):
     _get(session, BackupJob, job_id, "Job")
     if backup_engine.is_running("job", job_id):
@@ -340,7 +342,7 @@ def _job_archives(j: BackupJob, dest: BackupDestination) -> list[dict]:
             and stamp.match(dk.safe_name(i["name"])[len(prefix):])]
 
 
-@router.get("/jobs/{job_id}/archives", dependencies=admin)
+@router.get("/jobs/{job_id}/archives", dependencies=ops)
 def job_archives(job_id: int, session: Session = Depends(get_session)):
     j = _get(session, BackupJob, job_id, "Job")
     return _job_archives(j, _get(session, BackupDestination, j.destination_id, "Destination"))
@@ -403,12 +405,12 @@ def _apply_stack(s: BackupStack, data: StackIn, session: Session):
     s.service_ids = json.dumps(data.service_ids)
 
 
-@router.get("/stacks", dependencies=admin)
+@router.get("/stacks", dependencies=ops)
 def list_stacks(session: Session = Depends(get_session)):
     return [_stack_dict(s) for s in session.exec(select(BackupStack).order_by(BackupStack.name)).all()]
 
 
-@router.post("/stacks", dependencies=admin)
+@router.post("/stacks", dependencies=ops)
 def create_stack(data: StackIn, session: Session = Depends(get_session)):
     s = BackupStack(name=data.name, compose_project=data.compose_project, destination_id=data.destination_id)
     _apply_stack(s, data, session)
@@ -419,7 +421,7 @@ def create_stack(data: StackIn, session: Session = Depends(get_session)):
     return _stack_dict(s)
 
 
-@router.put("/stacks/{stack_id}", dependencies=admin)
+@router.put("/stacks/{stack_id}", dependencies=ops)
 def update_stack(stack_id: int, data: StackIn, session: Session = Depends(get_session)):
     s = _get(session, BackupStack, stack_id, "Stack")
     _apply_stack(s, data, session)
@@ -430,7 +432,7 @@ def update_stack(stack_id: int, data: StackIn, session: Session = Depends(get_se
     return _stack_dict(s)
 
 
-@router.delete("/stacks/{stack_id}", dependencies=admin)
+@router.delete("/stacks/{stack_id}", dependencies=ops)
 def delete_stack(stack_id: int, session: Session = Depends(get_session)):
     s = _get(session, BackupStack, stack_id, "Stack")
     backup_schedule.unschedule("stack", stack_id)
@@ -439,7 +441,7 @@ def delete_stack(stack_id: int, session: Session = Depends(get_session)):
     return {"ok": True}
 
 
-@router.post("/stacks/{stack_id}/run", dependencies=admin)
+@router.post("/stacks/{stack_id}/run", dependencies=ops)
 def run_stack(stack_id: int, session: Session = Depends(get_session)):
     _get(session, BackupStack, stack_id, "Stack")
     if backup_engine.is_running("stack", stack_id):
@@ -448,7 +450,7 @@ def run_stack(stack_id: int, session: Session = Depends(get_session)):
     return {"status": "started"}
 
 
-@router.get("/stacks/{stack_id}/archives", dependencies=admin)
+@router.get("/stacks/{stack_id}/archives", dependencies=ops)
 def stack_archives(stack_id: int, session: Session = Depends(get_session)):
     s = _get(session, BackupStack, stack_id, "Stack")
     dest = _get(session, BackupDestination, s.destination_id, "Destination")
@@ -496,7 +498,7 @@ def _run_dict(r: BackupRun) -> dict:
             "size_bytes": r.size_bytes, "archive_path": r.archive_path, "error": r.error}
 
 
-@router.get("/runs", dependencies=admin)
+@router.get("/runs", dependencies=ops)
 def list_runs(limit: int = 50, kind: Optional[str] = None, target_id: Optional[int] = None,
               session: Session = Depends(get_session)):
     q = select(BackupRun).order_by(BackupRun.started_at.desc()).limit(min(limit, 500))
@@ -507,7 +509,7 @@ def list_runs(limit: int = 50, kind: Optional[str] = None, target_id: Optional[i
     return [_run_dict(r) for r in session.exec(q).all()]
 
 
-@router.get("/runs/{run_id}", dependencies=admin)
+@router.get("/runs/{run_id}", dependencies=ops)
 def get_run(run_id: int, session: Session = Depends(get_session)):
     r = _get(session, BackupRun, run_id, "Run")
     return {**_run_dict(r), "log_lines": json.loads(r.log_lines or "[]")}
@@ -523,12 +525,12 @@ class RecordIn(BaseModel):
     notes: Optional[str] = None
 
 
-@router.get("/records", dependencies=admin)
+@router.get("/records", dependencies=ops)
 def list_records(session: Session = Depends(get_session)):
     return session.exec(select(BackupRecord).order_by(BackupRecord.service_id)).all()
 
 
-@router.post("/records", dependencies=admin)
+@router.post("/records", dependencies=ops)
 def create_record(data: RecordIn, session: Session = Depends(get_session)):
     _get(session, Service, data.service_id, "Service")
     rec = BackupRecord(**data.model_dump())
@@ -538,7 +540,7 @@ def create_record(data: RecordIn, session: Session = Depends(get_session)):
     return rec
 
 
-@router.put("/records/{record_id}", dependencies=admin)
+@router.put("/records/{record_id}", dependencies=ops)
 def update_record(record_id: int, data: RecordIn, session: Session = Depends(get_session)):
     rec = _get(session, BackupRecord, record_id, "Record")
     for k, v in data.model_dump().items():
@@ -549,7 +551,7 @@ def update_record(record_id: int, data: RecordIn, session: Session = Depends(get
     return rec
 
 
-@router.post("/records/{record_id}/verify", dependencies=admin)
+@router.post("/records/{record_id}/verify", dependencies=ops)
 def verify_record(record_id: int, session: Session = Depends(get_session)):
     """Mark a manual backup as checked just now."""
     rec = _get(session, BackupRecord, record_id, "Record")
@@ -560,7 +562,7 @@ def verify_record(record_id: int, session: Session = Depends(get_session)):
     return rec
 
 
-@router.delete("/records/{record_id}", dependencies=admin)
+@router.delete("/records/{record_id}", dependencies=ops)
 def delete_record(record_id: int, session: Session = Depends(get_session)):
     session.delete(_get(session, BackupRecord, record_id, "Record"))
     session.commit()

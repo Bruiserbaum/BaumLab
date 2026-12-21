@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../../auth'
 import { API, CRON_PRESETS, Field, Modal, ServicePicker, StatusBadge, ago, apiJson, fmtBytes, fullDate } from './common'
 import Profiles, { PROFILES_API, renderTpl } from './Profiles'
 
@@ -318,6 +319,7 @@ function RestoreMachine({ api, backup, onClose, notify }) {
 }
 
 export default function Machines({ api, destinations, services, notify, openRun }) {
+  const { isAdmin } = useAuth()
   const [backups, setBackups] = useState([])
   const [hosts, setHosts] = useState([])
   const [profiles, setProfiles] = useState([])
@@ -406,7 +408,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
                 <td>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button className="secondary" disabled={b.running} onClick={() => runNow(b)}>▶ Run</button>
-                    <button className="secondary" onClick={() => setRestoring(b)}>Restore</button>
+                    {isAdmin && <button className="secondary" onClick={() => setRestoring(b)}>Restore</button>}
                     <button className="secondary" onClick={() => openRun({ kind: 'ssh', id: b.id })}>History</button>
                     <button className="secondary" onClick={() => setEditing(b)}>✎</button>
                     <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => remove(b)}>✕</button>

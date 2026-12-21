@@ -35,7 +35,7 @@ from .routers.scan import _upsert_devices
 
 from .services.permissions import block_read_only_writes
 
-APP_VERSION = "1.24.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.25.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 

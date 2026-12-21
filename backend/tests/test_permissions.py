@@ -101,7 +101,31 @@ def test_making_someone_admin_clears_restrictions():
 def test_grantable_list_is_visible_to_any_login():
     r = client.get("/api/users/grantable", headers=auth(VIEWER))
     assert r.status_code == 200
-    assert {x["key"] for x in r.json()} == {"terminal", "docker", "nmap"}
+    assert {x["key"] for x in r.json()} == {"terminal", "docker", "nmap", "backups"}
+
+
+def test_backups_grant_covers_routine_work_only():
+    grant_user = make_user("perm-op-backups", grants="backups")
+    h = auth(grant_user)
+    # routine work
+    assert client.get("/api/backups/jobs", headers=h).status_code == 200
+    assert client.get("/api/backups/destinations", headers=h).status_code == 200     # secrets are redacted
+    assert client.get("/api/backups/runs", headers=h).status_code == 200
+    assert client.get("/api/backups/kits", headers=h).status_code != 403
+    assert client.get("/api/backups/ssh", headers=h).status_code != 403
+    # restores, credentials and exports stay admin-only, even with the grant
+    for method, url in [("post", "/api/backups/destinations"), ("get", "/api/backups/passphrase"),
+                        ("get", "/api/backups/vault-backup"), ("post", "/api/backups/import"),
+                        ("post", "/api/backups/jobs/1/restore"), ("post", "/api/backups/stacks/1/restore"),
+                        ("post", "/api/backups/ssh/1/restore"), ("post", "/api/backups/kits/1/restore"),
+                        ("get", "/api/backups/ssh/profiles/1/export")]:
+        r = client.request(method.upper(), url, json={}, headers=h)
+        assert r.status_code == 403 and "Admin" in r.json()["detail"], (method, url, r.status_code, r.text)
+
+
+def test_no_backups_grant_means_no_backups():
+    r = client.get("/api/backups/jobs", headers=auth(OPERATOR))
+    assert r.status_code == 403 and "Backups" in r.json()["detail"]
 
 
 def test_public_routes_unchanged():

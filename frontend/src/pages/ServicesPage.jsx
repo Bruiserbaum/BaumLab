@@ -151,7 +151,7 @@ function Check({ label, checked, onChange }) {
 
 export default function ServicesPage() {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canUse } = useAuth()
   const [vaultCounts, setVaultCounts] = useState({})   // service id → number of vault entries
   const [services, setServices]   = useState([])
   const [devices, setDevices]     = useState([])
@@ -759,7 +759,7 @@ export default function ServicesPage() {
                             {label}
                           </span>
                         )
-                        return isAdmin ? <Link to="/backups" style={{ textDecoration: 'none' }}>{badge}</Link> : badge
+                        return canUse('backups') ? <Link to="/backups" style={{ textDecoration: 'none' }}>{badge}</Link> : badge
                       })()}
                     </td>
                     <td style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 260 }}>{s.notes || ''}</td>

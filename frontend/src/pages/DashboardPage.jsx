@@ -33,7 +33,7 @@ function Tile({ to, title, value, sub, tone = 'ok', extra }) {
 
 export default function DashboardPage() {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canUse } = useAuth()
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
 
@@ -67,7 +67,7 @@ export default function DashboardPage() {
           sub={`${d.services.proxied} proxied · ${d.services.sso} behind SSO`}
           tone={d.services.exposed_without_sso ? 'warn' : 'ok'}
           extra={d.services.exposed_without_sso ? `${d.services.exposed_without_sso} public without SSO` : null} />
-        <Tile to={isAdmin ? '/backups' : '/services'} title="Backups" value={backupTotal ? `${b.ok}/${backupTotal}` : '—'}
+        <Tile to={canUse('backups') ? '/backups' : '/services'} title="Backups" value={backupTotal ? `${b.ok}/${backupTotal}` : '—'}
           sub="services protected"
           tone={b.failing ? 'bad' : b.stale || b.none ? 'warn' : 'ok'}
           extra={[b.failing && `${b.failing} failing`, b.stale && `${b.stale} stale`, b.none && `${b.none} without backup`].filter(Boolean).join(' · ') || null} />

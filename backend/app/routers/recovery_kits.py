@@ -17,9 +17,10 @@ from ..models.user import User
 from ..models.vault import VaultAudit
 from ..services import backup_engine, backup_schedule, recovery_crypto, recovery_kits, vault_backup
 from ..services.auth import require_admin
+from ..services.permissions import require_area
 from ..services.config_service import read_config
 
-router = APIRouter(prefix="/api/backups", tags=["recovery-kits"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/backups", tags=["recovery-kits"], dependencies=[Depends(require_area("backups"))])
 
 _ARCHIVE = re.compile(r"^kit_[^/\\]+\.tar\.gz$")
 _STACK_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")     # what compose accepts as a project name
@@ -43,12 +44,12 @@ class PassphraseIn(BaseModel):
     passphrase: str
 
 
-@router.get("/passphrase")
+@router.get("/passphrase", dependencies=[Depends(require_admin)])
 def passphrase_status():
     return recovery_crypto.status()
 
 
-@router.put("/passphrase")
+@router.put("/passphrase", dependencies=[Depends(require_admin)])
 def set_passphrase(data: PassphraseIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
     try:
         recovery_crypto.set_passphrase(data.passphrase)
@@ -216,7 +217,7 @@ class KitRestoreIn(BaseModel):
     passphrase: Optional[str] = None           # only needed if the kit was sealed with an older passphrase
 
 
-@router.post("/kits/{kit_id}/restore")
+@router.post("/kits/{kit_id}/restore", dependencies=[Depends(require_admin)])
 def restore_kit(kit_id: int, data: KitRestoreIn, session: Session = Depends(get_session)):
     _get(session, RecoveryKit, kit_id, "Recovery kit")
     if not _ARCHIVE.match(data.filename):
@@ -254,12 +255,12 @@ def _vault_status() -> dict:
             "freshness": backup_schedule.freshness(t.enabled, t.schedule_cron, t.last_run_status, t.last_success_at)}
 
 
-@router.get("/vault-backup")
+@router.get("/vault-backup", dependencies=[Depends(require_admin)])
 def vault_backup_status():
     return _vault_status()
 
 
-@router.put("/vault-backup")
+@router.put("/vault-backup", dependencies=[Depends(require_admin)])
 def save_vault_backup(data: VaultBackupIn, session: Session = Depends(get_session)):
     if data.destination_id is not None:
         _get(session, BackupDestination, data.destination_id, "Destination")
@@ -275,7 +276,7 @@ def save_vault_backup(data: VaultBackupIn, session: Session = Depends(get_sessio
     return _vault_status()
 
 
-@router.post("/vault-backup/run")
+@router.post("/vault-backup/run", dependencies=[Depends(require_admin)])
 def run_vault_backup():
     if backup_engine.is_running("vault", 0):
         raise HTTPException(status_code=409, detail="The vault backup is already running")
@@ -287,7 +288,7 @@ def run_vault_backup():
     return {"status": "started"}
 
 
-@router.post("/vault-backup/download")
+@router.post("/vault-backup/download", dependencies=[Depends(require_admin)])
 def download_vault_backup(user: User = Depends(require_admin)):
     """The whole vault sealed with the recovery passphrase, as a file — POST so it's never cached."""
     try:
@@ -299,7 +300,7 @@ def download_vault_backup(user: User = Depends(require_admin)):
                              headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
-@router.get("/vault-backup/archives")
+@router.get("/vault-backup/archives", dependencies=[Depends(require_admin)])
 def vault_backup_archives():
     try:
         return vault_backup.list_archives()
@@ -307,7 +308,7 @@ def vault_backup_archives():
         raise HTTPException(status_code=502, detail=str(e))
 
 
-@router.post("/vault-backup/restore")
+@router.post("/vault-backup/restore", dependencies=[Depends(require_admin)])
 def restore_vault_backup(data: VaultRestoreIn, user: User = Depends(require_admin)):
     if not re.match(r"^vault_[^/\\]+\.tar\.gz$", data.filename):
         raise HTTPException(status_code=422, detail="Invalid archive name")
@@ -317,7 +318,7 @@ def restore_vault_backup(data: VaultRestoreIn, user: User = Depends(require_admi
         raise HTTPException(status_code=422, detail=str(e))
 
 
-@router.post("/vault-backup/import")
+@router.post("/vault-backup/import", dependencies=[Depends(require_admin)])
 async def import_vault_backup(file: UploadFile = File(...), passphrase: str = Form(""), user: User = Depends(require_admin)):
     """Restore from a downloaded .enc file (e.g. into a fresh BaumLab)."""
     raw = await file.read()

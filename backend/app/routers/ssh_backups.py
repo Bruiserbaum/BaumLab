@@ -16,8 +16,9 @@ from ..services import backup_docker as dk
 from ..services import backup_engine, backup_schedule, ssh_backup, ssh_profiles
 from ..services import backup_storage as st
 from ..services.auth import require_admin
+from ..services.permissions import require_area
 
-router = APIRouter(prefix="/api/backups/ssh", tags=["backups"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/backups/ssh", tags=["backups"], dependencies=[Depends(require_area("backups"))])
 
 _ARCHIVE = re.compile(r"^[^/\\]+\.tar\.gz$")
 KIND = ssh_backup.KIND
@@ -135,7 +136,7 @@ def hosts(session: Session = Depends(get_session)):
 
 
 @router.post("/check")
-async def check(data: CheckIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
+async def check(data: CheckIn, user: User = Depends(require_area("backups")), session: Session = Depends(get_session)):
     _get(session, SshHost, data.host_id, "SSH host")
     try:
         return await ssh_backup.check_paths(data.host_id, data.paths, data.use_sudo, f"{user.username} (backup check)")
@@ -205,7 +206,7 @@ def archives(backup_id: int, session: Session = Depends(get_session)):
     return [i for i in items if dk.safe_name(i["name"]).startswith(prefix) and stamp.match(dk.safe_name(i["name"])[len(prefix):])]
 
 
-@router.post("/{backup_id}/restore")
+@router.post("/{backup_id}/restore", dependencies=[Depends(require_admin)])
 def restore(backup_id: int, data: RestoreIn, session: Session = Depends(get_session)):
     _get(session, SshBackup, backup_id, "Machine backup")
     if not _ARCHIVE.match(data.filename):
@@ -286,7 +287,7 @@ def duplicate_profile(profile_id: int, session: Session = Depends(get_session)):
     return _save_profile(session, SshBackupProfile(name=name), {**src, "name": name})
 
 
-@router.get("/profiles/{profile_id}/export")
+@router.get("/profiles/{profile_id}/export", dependencies=[Depends(require_admin)])
 def export_profile(profile_id: int, session: Session = Depends(get_session)):
     return ssh_profiles.export(_profile(session, profile_id))
 

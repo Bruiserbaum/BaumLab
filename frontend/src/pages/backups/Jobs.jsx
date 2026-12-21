@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { useAuth } from '../../auth'
 import { API, CRON_PRESETS, Field, Modal, StatusBadge, ago, apiJson, fmtBytes, fullDate, ServicePicker } from './common'
 
 const blankJob = {
@@ -261,6 +262,7 @@ function RestoreJob({ api, job, onClose, notify }) {
 }
 
 export default function Jobs({ api, destinations, services, notify, openRun, prefill, clearPrefill }) {
+  const { isAdmin } = useAuth()
   const [jobs, setJobs] = useState([])
   const [editing, setEditing] = useState(null)    // null | {} (new) | job
   const [restoring, setRestoring] = useState(null)
@@ -327,7 +329,7 @@ export default function Jobs({ api, destinations, services, notify, openRun, pre
                 <td>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button className="secondary" disabled={j.running} onClick={() => runNow(j)}>▶ Run</button>
-                    <button className="secondary" onClick={() => setRestoring(j)}>Restore</button>
+                    {isAdmin && <button className="secondary" onClick={() => setRestoring(j)}>Restore</button>}
                     <button className="secondary" onClick={() => openRun({ kind: 'job', id: j.id })}>History</button>
                     <button className="secondary" onClick={() => setEditing(j)}>✎</button>
                     <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => remove(j)}>✕</button>
