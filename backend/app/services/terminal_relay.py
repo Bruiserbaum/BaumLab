@@ -130,12 +130,20 @@ def resize(relay: Relay, cols: int, rows: int):
     relay.process.change_terminal_size(max(cols, 20), max(rows, 5))
 
 
+def idle_reason(relay: Relay, now: float) -> Optional[str]:
+    """Why this session should close now, or None. Output counts as activity, like keystrokes."""
+    if relay.readers == 0 and now - relay.last_seen > READER_GRACE:
+        return "browser closed"
+    if now - relay.last_activity > IDLE_TIMEOUT:
+        return "idle timeout"
+    return None
+
+
 async def _reap(end_session):
     while _relays:
         await asyncio.sleep(20)
         now = time.monotonic()
         for relay in list(_relays.values()):
-            if relay.readers == 0 and now - relay.last_seen > READER_GRACE:
-                close(relay, "browser closed", end_session)
-            elif now - relay.last_activity > IDLE_TIMEOUT:
-                close(relay, "idle timeout", end_session)
+            reason = idle_reason(relay, now)
+            if reason:
+                close(relay, reason, end_session)
