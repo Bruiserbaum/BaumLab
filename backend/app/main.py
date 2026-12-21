@@ -1,7 +1,7 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -33,7 +33,9 @@ from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.23.0"  # bump this on every release (minor bump for every merged branch)
+from .services.permissions import block_read_only_writes
+
+APP_VERSION = "1.24.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -327,40 +329,40 @@ async def audit_changes(request: Request, call_next):
 
 app.include_router(auth.router)
 app.include_router(users.router)
-app.include_router(devices.router)
-app.include_router(monitors.router)
-app.include_router(services.router)
-app.include_router(scan.router)
-app.include_router(unifi.router)
-app.include_router(settings.router)
-app.include_router(external_scan.router)
+app.include_router(devices.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(monitors.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(services.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(scan.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(unifi.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(settings.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(external_scan.router, dependencies=[Depends(block_read_only_writes)])
 app.include_router(status.router)
-app.include_router(advanced_scan.router)
-app.include_router(vuln_scan.router)
-app.include_router(syslog_router.router)
-app.include_router(portainer_router.router)
-app.include_router(git_sync_router.router)
-app.include_router(vault_router.router)
-app.include_router(updates_router.router)
-app.include_router(tools_router.router)
-app.include_router(repos_router.router)
-app.include_router(backups_router.router)
-app.include_router(recovery_kits_router.router)
-app.include_router(alerts_router.router)
-app.include_router(certs_router.router)
-app.include_router(dashboard_router.router)
-app.include_router(icons_router.router)
-app.include_router(launchpad_router.router)
+app.include_router(advanced_scan.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(vuln_scan.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(syslog_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(portainer_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(git_sync_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(vault_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(updates_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(tools_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(repos_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(backups_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(recovery_kits_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(alerts_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(certs_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(dashboard_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(icons_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(launchpad_router.router, dependencies=[Depends(block_read_only_writes)])
 app.include_router(launchpad_router.public_router)
-app.include_router(terminal_router.router)
+app.include_router(terminal_router.router, dependencies=[Depends(block_read_only_writes)])
 app.include_router(terminal_router.ws_router)
-app.include_router(system_router.router)
-app.include_router(mail_relay_router.router)
-app.include_router(racks_router.router)
-app.include_router(portainer_stacks_router.router)
-app.include_router(ssh_backups_router.router)
-app.include_router(nmap_router.router)
-app.include_router(downloads_router.router)
+app.include_router(system_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(mail_relay_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(racks_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(portainer_stacks_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(ssh_backups_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(nmap_router.router, dependencies=[Depends(block_read_only_writes)])
+app.include_router(downloads_router.router, dependencies=[Depends(block_read_only_writes)])
 
 
 @app.get("/api/health")

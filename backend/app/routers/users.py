@@ -4,8 +4,22 @@ from sqlmodel import Session, select
 from ..database import get_session
 from ..models.user import User, UserPublic, UserCreate, UserUpdateSelf, UserUpdateAdmin
 from ..services.auth import hash_password, verify_password, get_current_user, require_admin
+from ..services.permissions import GRANTABLE
 
 router = APIRouter(prefix="/api/users", tags=["users"])
+
+
+def _grants_text(grants: list[str]) -> str:
+    unknown = sorted(set(grants) - set(GRANTABLE))
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown permission: {', '.join(unknown)}")
+    return ",".join(sorted(set(grants)))
+
+
+@router.get("/grantable")
+def grantable(_: User = Depends(get_current_user)):
+    """Areas an admin can switch on for an operator. Used by the Users page."""
+    return [{"key": k, "label": v} for k, v in GRANTABLE.items()]
 
 
 @router.get("/", response_model=list[UserPublic])
@@ -25,6 +39,9 @@ def create_user(
         username=data.username,
         hashed_password=hash_password(data.password),
         is_admin=data.is_admin,
+        # Admins have everything, so access settings are only kept for everyone else
+        read_only=data.read_only and not data.is_admin,
+        grants="" if data.is_admin else _grants_text(data.grants),
     )
     session.add(user)
     session.commit()
@@ -43,12 +60,14 @@ def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
 
-    # Non-admins can only edit themselves, and cannot change is_admin
+    # Non-admins can only edit themselves, and cannot change their own access
     if not current_user.is_admin:
         if current_user.id != user_id:
             raise HTTPException(status_code=403, detail="Cannot edit another user's account")
         if data.is_admin is not None:
             raise HTTPException(status_code=403, detail="Cannot change admin status")
+        if data.read_only is not None or data.grants is not None:
+            raise HTTPException(status_code=403, detail="Only an admin can change access")
 
     if data.username is not None:
         existing = session.exec(select(User).where(User.username == data.username)).first()
@@ -74,6 +93,14 @@ def update_user(
         if target.id == current_user.id and not data.is_admin:
             raise HTTPException(status_code=400, detail="Cannot remove your own admin status")
         target.is_admin = data.is_admin
+
+    if current_user.is_admin:
+        if data.grants is not None:
+            target.grants = _grants_text(data.grants)
+        if data.read_only is not None:
+            target.read_only = data.read_only
+        if target.is_admin:
+            target.read_only, target.grants = False, ""   # admins have everything; drop the restrictions
 
     session.add(target)
     session.commit()

@@ -35,6 +35,14 @@ class User(SQLModel, table=True):
     totp_enabled: bool = Field(default=False)
     oidc_sub: Optional[str] = Field(default=None, index=True)
     token_version: int = Field(default=0)    # bumped to end every existing session (password change, sign out everywhere)
+    read_only: bool = Field(default=False)   # look, don't change (ignored for admins)
+    grants: str = Field(default="")          # comma-separated GRANTABLE areas, for non-admins (services/permissions.py)
+
+
+def _split_grants(v):
+    if isinstance(v, str):
+        return sorted({g.strip() for g in v.split(",") if g.strip()})
+    return sorted(set(v or []))
 
 
 class UserPublic(BaseModel):
@@ -42,16 +50,25 @@ class UserPublic(BaseModel):
     id: int
     username: str
     is_admin: bool
+    read_only: bool = False
+    grants: list[str] = []
     totp_enabled: bool
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+    @field_validator("grants", mode="before")
+    @classmethod
+    def split_grants(cls, v):
+        return _split_grants(v)
 
 
 class UserCreate(BaseModel):
     username: str
     password: str
     is_admin: bool = False
+    read_only: bool = False
+    grants: list[str] = []
 
     @field_validator("username")
     @classmethod
@@ -84,3 +101,5 @@ class UserUpdateSelf(BaseModel):
 class UserUpdateAdmin(UserUpdateSelf):
     """Fields an admin can additionally change."""
     is_admin: Optional[bool] = None
+    read_only: Optional[bool] = None
+    grants: Optional[list[str]] = None

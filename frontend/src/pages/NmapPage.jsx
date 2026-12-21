@@ -19,7 +19,8 @@ async function json(r) {
 
 export default function NmapPage() {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { canUse } = useAuth()
+  const allowed = canUse('nmap')
   const [meta, setMeta] = useState(null)
   const [form, setForm] = useState({ profile: 'quick', targets: '', ports: '', timing: 'aggressive', skip_ping: false, extra: '' })
   const [history, setHistory] = useState([])
@@ -33,10 +34,10 @@ export default function NmapPage() {
   }, [api])
 
   useEffect(() => {
-    if (!isAdmin) return
+    if (!allowed) return
     api(`${API}/profiles`).then(json).then(m => { setMeta(m); setForm(f => ({ ...f, targets: f.targets || m.default_target || '' })) }).catch(e => setError(e.message))
     loadHistory()
-  }, [isAdmin, api, loadHistory])
+  }, [allowed, api, loadHistory])
 
   const anyRunning = history.some(s => s.status === 'running')
   useEffect(() => {
@@ -73,7 +74,7 @@ export default function NmapPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  if (!isAdmin) return <div className="card">The Nmap page is for admins.</div>
+  if (!allowed) return <div className="card">The Nmap page needs the Nmap permission — ask an admin.</div>
 
   const groups = GROUP_ORDER.map(g => [g, (meta?.profiles || []).filter(p => p.group === g)]).filter(([, l]) => l.length)
 

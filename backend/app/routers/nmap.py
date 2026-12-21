@@ -13,11 +13,11 @@ from ..models.device import Device
 from ..models.nmap import NmapScan
 from ..models.user import User
 from ..services import nmap_runner as nr
-from ..services.auth import require_admin
+from ..services.permissions import require_area
 from ..services.config_service import read_config
 from ..services.scanner import guess_device_type
 
-router = APIRouter(prefix="/api/nmap", tags=["nmap"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/nmap", tags=["nmap"], dependencies=[Depends(require_area("nmap"))])
 HISTORY_KEEP = 200
 
 
@@ -61,7 +61,7 @@ def get_profiles():
 
 
 @router.post("/scans")
-async def start_scan(data: ScanIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
+async def start_scan(data: ScanIn, user: User = Depends(require_area("nmap")), session: Session = Depends(get_session)):
     try:
         targets = nr.parse_targets(data.targets)
         args = nr.build_args(data.profile, data.ports, data.timing, data.skip_ping, data.extra)

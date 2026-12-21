@@ -104,8 +104,9 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 ### Authentication & Users
 - **JWT login** with configurable token expiry. Changing a password ends every session of that account; **Sign out everywhere** (Users page) does the same on demand. Changing your own password asks for the current one.
 - **TOTP two-factor authentication** — QR code setup, per-user enable/disable
-- **Role-based access** — admin and standard user roles
-- **User management** — create, edit, delete users (admin only); each user manages their own MFA
+- **Access levels** — three kinds of account. **Admin**: everything. **Operator** (the default): day-to-day changes across BaumLab, plus any of the extra areas an admin grants it: **Terminal**, **Docker & Stacks**, **Nmap**. **Read-only**: can look at everything it can see and change nothing (its grants are ignored). Vault, backup keys, mail relay, users, settings and system stay admin-only, since a grant there would hand out the secrets themselves
+- Read-only accounts see the same pages with the controls turned off, and the server refuses every change from them, whatever the page shows
+- **User management** — create, edit, delete users and set their access (admin only); each user manages their own MFA and password
 - Auto-creates an initial admin account on first startup
 
 ### Settings

@@ -1,7 +1,46 @@
 import React, { useEffect, useState } from 'react'
 import { useAuth, useApi } from '../auth'
 
-const blank = { username: '', password: '', is_admin: false }
+const blank = { username: '', password: '', role: 'operator', grants: [] }
+
+// Admin, operator (default) or read-only. Operators can also be given extra areas (the grants).
+const ROLES = [
+  { key: 'operator', label: 'Operator' },
+  { key: 'readonly', label: 'Read-only' },
+  { key: 'admin', label: 'Admin' },
+]
+const ROLE_LABEL = { operator: 'operator', readonly: 'read-only', admin: 'admin' }
+const ROLE_BADGE = { operator: 'gray', readonly: 'yellow', admin: 'green' }
+const roleOf = u => (u.is_admin ? 'admin' : u.read_only ? 'readonly' : 'operator')
+
+/** Turns the form's role + grants into the API's fields. Admins never carry grants. */
+function accessPayload({ role, grants, ...rest }) {
+  return {
+    ...rest,
+    is_admin: role === 'admin',
+    read_only: role === 'readonly',
+    grants: role === 'operator' ? (grants ?? []) : [],
+  }
+}
+
+function RoleFields({ role, grants, grantable, onRole, onGrants }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+      <select value={role} onChange={e => onRole(e.target.value)}>
+        {ROLES.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}
+      </select>
+      {role === 'operator' && grantable.map(g => (
+        <label key={g.key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <input type="checkbox" checked={grants.includes(g.key)}
+            onChange={e => onGrants(e.target.checked ? [...grants, g.key] : grants.filter(x => x !== g.key))} />
+          {g.label}
+        </label>
+      ))}
+      {role === 'readonly' && <span>Can look around, can't change anything</span>}
+      {role === 'admin' && <span>Everything</span>}
+    </div>
+  )
+}
 
 /** The API's reason as text — validation errors (422) arrive as a list of objects. */
 async function errorText(r) {
@@ -20,6 +59,7 @@ export default function UsersPage() {
   const [editData, setEditData] = useState({})
   const [error, setError]       = useState('')
   const [mfaPanel, setMfaPanel] = useState(null)  // user id with MFA panel open
+  const [grantable, setGrantable] = useState([])  // areas an admin can grant to operators
 
   async function load() {
     const r = await api('/api/users/')
@@ -33,6 +73,9 @@ export default function UsersPage() {
   }
 
   useEffect(() => { load() }, [])
+  useEffect(() => {
+    api('/api/users/grantable').then(r => r.ok ? r.json() : []).then(setGrantable).catch(() => {})
+  }, [])
 
   async function createUser(e) {
     e.preventDefault()
@@ -40,7 +83,7 @@ export default function UsersPage() {
     const r = await api('/api/users/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form),
+      body: JSON.stringify(accessPayload(form)),
     })
     if (!r.ok) { setError(await errorText(r)); return }
     setForm(blank)
@@ -53,7 +96,7 @@ export default function UsersPage() {
     const r = await api(`/api/users/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(editData),
+      body: JSON.stringify('role' in editData ? accessPayload(editData) : editData),
     })
     if (!r.ok) { setError(await errorText(r)); return }
     setEditId(null)
@@ -103,10 +146,9 @@ export default function UsersPage() {
             Password
             <input required type="password" value={form.password} onChange={e => setForm(x => ({ ...x, password: e.target.value }))} />
           </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--text-muted)' }}>
-            <input type="checkbox" checked={form.is_admin} onChange={e => setForm(x => ({ ...x, is_admin: e.target.checked }))} />
-            Admin
-          </label>
+          <RoleFields role={form.role} grants={form.grants} grantable={grantable}
+            onRole={role => setForm(x => ({ ...x, role }))}
+            onGrants={grants => setForm(x => ({ ...x, grants }))} />
           <button type="submit">Create</button>
         </form>
       )}
@@ -144,16 +186,17 @@ export default function UsersPage() {
                 </td>
                 <td>
                   {editId === u.id && isAdmin && u.id !== me?.id ? (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                      <input type="checkbox"
-                        checked={editData.is_admin ?? u.is_admin}
-                        onChange={e => setEditData(x => ({ ...x, is_admin: e.target.checked }))} />
-                      Admin
-                    </label>
+                    <RoleFields role={editData.role ?? roleOf(u)} grants={editData.grants ?? u.grants ?? []}
+                      grantable={grantable}
+                      onRole={role => setEditData(x => ({ ...x, role, grants: x.grants ?? u.grants ?? [] }))}
+                      onGrants={grants => setEditData(x => ({ ...x, grants }))} />
                   ) : (
-                    <span className={`badge badge-${u.is_admin ? 'green' : 'gray'}`}>
-                      {u.is_admin ? 'admin' : 'user'}
-                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                      <span className={`badge badge-${ROLE_BADGE[roleOf(u)]}`}>{ROLE_LABEL[roleOf(u)]}</span>
+                      {!u.is_admin && (u.grants || []).map(g => (
+                        <span key={g} className="badge badge-gray" title="Extra permission granted by an admin">{g}</span>
+                      ))}
+                    </div>
                   )}
                 </td>
                 <td>

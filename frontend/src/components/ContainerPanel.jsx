@@ -22,7 +22,8 @@ export function ContainerBadge({ container, onClick }) {
 
 /** Modal: container details, start / stop / restart (admins), recent logs. */
 export default function ContainerPanel({ api, container, onClose, onChanged }) {
-  const { isAdmin } = useAuth()
+  const { canUse } = useAuth()
+  const canDocker = canUse('docker')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [logs, setLogs] = useState(null)
@@ -38,7 +39,7 @@ export default function ContainerPanel({ api, container, onClose, onChanged }) {
     else setError(data.detail || `HTTP ${r.status}`)
   }
 
-  useEffect(() => { if (isAdmin) loadLogs() }, [])
+  useEffect(() => { if (canDocker) loadLogs() }, [])
   useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }, [logs])
 
   async function act(action) {
@@ -67,7 +68,7 @@ export default function ContainerPanel({ api, container, onClose, onChanged }) {
         <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
           <code>{container.image}</code> · {container.endpoint_name} ({container.connection_name}) · id {container.container_id}
         </div>
-        {isAdmin ? (
+        {canDocker ? (
           <>
             <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
               <button type="button" disabled={!!busy || container.state === 'running'} onClick={() => act('start')}>

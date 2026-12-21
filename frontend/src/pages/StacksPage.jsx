@@ -24,7 +24,8 @@ async function errorText(r) {
 
 export default function StacksPage() {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { canUse } = useAuth()
+  const allowed = canUse('docker')
   const [stacks, setStacks] = useState([])
   const [errors, setErrors] = useState([])
   const [loading, setLoading] = useState(true)
@@ -49,7 +50,7 @@ export default function StacksPage() {
     }
   }, [api])
 
-  useEffect(() => { if (isAdmin) load() }, [isAdmin, load])
+  useEffect(() => { if (allowed) load() }, [allowed, load])
 
   // While something is redeploying, poll the jobs and refresh the list when one finishes
   const running = Object.values(jobs).some(j => j.state === 'running')
@@ -94,7 +95,7 @@ export default function StacksPage() {
   const shown = stacks.filter(s => (connFilter === 'All' || s.connection === connFilter) &&
     (!search.trim() || [s.name, s.endpoint_name, s.git_url, s.reference].some(v => v && v.toLowerCase().includes(search.trim().toLowerCase()))))
 
-  if (!isAdmin) return <div className="card">Stacks are only available to admins (environment variables usually hold secrets).</div>
+  if (!allowed) return <div className="card">Stacks need the Docker & Stacks permission — ask an admin.</div>
 
   return (
     <div>

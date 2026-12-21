@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..services import portainer_stacks as ps
-from ..services.auth import require_admin
+from ..services.permissions import require_area
 
-router = APIRouter(prefix="/api/portainer/stacks", tags=["portainer-stacks"], dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/portainer/stacks", tags=["portainer-stacks"], dependencies=[Depends(require_area("docker"))])
 
 
 class RedeployIn(BaseModel):

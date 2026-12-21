@@ -22,10 +22,11 @@ from ..models.user import User
 from ..models.vault import VaultAudit, VaultEntry
 from ..services import ssh, terminal_relay, vault
 from ..services.auth import require_admin
+from ..services.permissions import require_area
 
 # Admin-only, and only while the vault's safety checks pass (logins live in the vault)
 router = APIRouter(prefix="/api/terminal", tags=["terminal"],
-                   dependencies=[Depends(require_admin), Depends(vault.require_unlocked)])
+                   dependencies=[Depends(require_area("terminal")), Depends(vault.require_unlocked)])
 ws_router = APIRouter()   # authenticated by single-use ticket instead of the bearer header
 
 IDLE_TIMEOUT = 60 * 60    # close a session after an hour with neither keystrokes nor output
@@ -104,7 +105,7 @@ def list_hosts(session: Session = Depends(get_session)):
 
 
 @router.post("/hosts")
-def create_host(data: HostIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
+def create_host(data: HostIn, user: User = Depends(require_area("terminal")), session: Session = Depends(get_session)):
     h = SshHost(name=data.name, address=data.address, username=data.username)
     _apply(h, data, session, user)
     session.add(h)
@@ -114,7 +115,7 @@ def create_host(data: HostIn, user: User = Depends(require_admin), session: Sess
 
 
 @router.put("/hosts/{host_id}")
-def update_host(host_id: int, data: HostIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
+def update_host(host_id: int, data: HostIn, user: User = Depends(require_area("terminal")), session: Session = Depends(get_session)):
     h = _get(session, host_id)
     _apply(h, data, session, user)
     session.add(h)
@@ -145,7 +146,7 @@ def reset_host_key(host_id: int, session: Session = Depends(get_session)):
 
 
 @router.post("/hosts/{host_id}/test")
-async def test_host(host_id: int, user: User = Depends(require_admin)):
+async def test_host(host_id: int, user: User = Depends(require_area("terminal"))):
     try:
         conn, host = await ssh.connect(host_id, user.username)
     except ssh.SshError as e:
@@ -160,7 +161,7 @@ class TicketIn(BaseModel):
 
 
 @router.post("/ticket")
-def ticket(data: TicketIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
+def ticket(data: TicketIn, user: User = Depends(require_area("terminal")), session: Session = Depends(get_session)):
     _get(session, data.host_id)
     return {"ticket": ssh.issue_ticket(user.username, data.host_id)}
 
@@ -301,7 +302,7 @@ def _relay(relay_id: str, user: User) -> "terminal_relay.Relay":
 
 
 @router.post("/relay")
-async def open_relay(data: RelayIn, request: Request, user: User = Depends(require_admin)):
+async def open_relay(data: RelayIn, request: Request, user: User = Depends(require_area("terminal"))):
     with Session(engine) as s:
         host = _get(s, data.host_id)
         audit = TerminalSession(host_id=host.id, host_name=host.name, actor=user.username,
@@ -324,7 +325,7 @@ async def open_relay(data: RelayIn, request: Request, user: User = Depends(requi
 
 
 @router.get("/relay/{relay_id}/stream")
-async def relay_stream(relay_id: str, user: User = Depends(require_admin)):
+async def relay_stream(relay_id: str, user: User = Depends(require_area("terminal"))):
     relay = _relay(relay_id, user)
     # X-Accel-Buffering: no — nginx (BaumLab's own and NPM's) passes each chunk straight through
     return StreamingResponse(terminal_relay.stream(relay), media_type="application/x-ndjson",
@@ -332,19 +333,19 @@ async def relay_stream(relay_id: str, user: User = Depends(require_admin)):
 
 
 @router.post("/relay/{relay_id}/input")
-async def relay_input(relay_id: str, data: RelayInputIn, user: User = Depends(require_admin)):
+async def relay_input(relay_id: str, data: RelayInputIn, user: User = Depends(require_area("terminal"))):
     terminal_relay.send_input(_relay(relay_id, user), data.data)
     return {"ok": True}
 
 
 @router.post("/relay/{relay_id}/resize")
-async def relay_resize(relay_id: str, data: RelayResizeIn, user: User = Depends(require_admin)):
+async def relay_resize(relay_id: str, data: RelayResizeIn, user: User = Depends(require_area("terminal"))):
     terminal_relay.resize(_relay(relay_id, user), data.cols, data.rows)
     return {"ok": True}
 
 
 @router.delete("/relay/{relay_id}")
-async def relay_close(relay_id: str, user: User = Depends(require_admin)):
+async def relay_close(relay_id: str, user: User = Depends(require_area("terminal"))):
     relay = terminal_relay.get(relay_id, user.username)
     if relay:
         terminal_relay.close(relay, "browser closed", _end_session)

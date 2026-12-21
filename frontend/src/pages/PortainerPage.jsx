@@ -14,7 +14,8 @@ const STATE_COLORS = {
 
 export default function PortainerPage() {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canUse } = useAuth()
+  const canDocker = canUse('docker')
   const [services, setServices] = useState([])
   const [openContainer, setOpenContainer] = useState(null)
   const [linkError, setLinkError] = useState('')
@@ -181,7 +182,7 @@ export default function PortainerPage() {
           style={{ width: 200 }}
         />
         <button onClick={load} disabled={loading}>Refresh</button>
-        {isAdmin && (
+        {canDocker && (
           <button className="secondary" onClick={triggerPoll} disabled={polling}>
             {polling ? 'Polling…' : 'Poll Now'}
           </button>

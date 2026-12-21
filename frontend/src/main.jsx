@@ -40,7 +40,7 @@ const StacksPage = lazy(() => import('./pages/StacksPage'))
 const NmapPage = lazy(() => import('./pages/NmapPage'))
 
 function App() {
-  const { token, user, logout, isAdmin, authChecking } = useAuth()
+  const { token, user, logout, isAdmin, readOnly, canUse, authChecking } = useAuth()
   const [appVersion, setAppVersion] = useState('')
   const [apiBuilt, setApiBuilt] = useState(null)
   const [staleUi, setStaleUi] = useState(false)
@@ -95,7 +95,7 @@ function App() {
           <NavLink to="/monitors">Monitors</NavLink>
           <a href="/status" target="_blank" rel="noreferrer" title="Public status page — opens in a new tab">Status page ↗</a>
           <NavLink to="/portainer">Docker</NavLink>
-          {isAdmin && <NavLink to="/stacks">Stacks</NavLink>}
+          {canUse('docker') && <NavLink to="/stacks">Stacks</NavLink>}
           {isAdmin && <NavLink to="/backups">Backups</NavLink>}
           {isAdmin && <NavLink to="/mail-relay">Mail relay</NavLink>}
 
@@ -103,11 +103,11 @@ function App() {
           <NavLink to="/external-scan">External Scan</NavLink>
           <NavLink to="/target-scan">Target Scan</NavLink>
           <NavLink to="/vuln-scan">Vuln Scan</NavLink>
-          {isAdmin && <NavLink to="/nmap">Nmap</NavLink>}
+          {canUse('nmap') && <NavLink to="/nmap">Nmap</NavLink>}
           <NavLink to="/certificates">Certificates</NavLink>
 
           <div className="nav-section">Tools</div>
-          {isAdmin && <NavLink to="/terminal">Terminal</NavLink>}
+          {canUse('terminal') && <NavLink to="/terminal">Terminal</NavLink>}
           <NavLink to="/tools">Tools</NavLink>
           <NavLink to="/repos">Repositories</NavLink>
           <NavLink to="/downloads">Downloads</NavLink>
@@ -122,6 +122,7 @@ function App() {
             <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>
               {user?.username}
               {isAdmin && <span style={{ marginLeft: 6, color: 'var(--green)', fontSize: 10 }}>ADMIN</span>}
+              {readOnly && <span style={{ marginLeft: 6, color: 'var(--yellow)', fontSize: 10 }}>READ-ONLY</span>}
             </div>
             <button className="secondary" style={{ width: '100%', fontSize: 12 }} onClick={logout}>
               Sign Out
@@ -148,6 +149,7 @@ function App() {
         </nav>
         <main className="content">
           <PageBoundary>
+          <ReadOnlyFrame readOnly={readOnly}>
           <Suspense fallback={<p style={{ color: 'var(--text-muted)' }}>Loading…</p>}>
           <Routes>
             <Route path="/" element={<DashboardPage />} />
@@ -180,6 +182,7 @@ function App() {
             <Route path="/system" element={<SystemPage />} />
           </Routes>
           </Suspense>
+          </ReadOnlyFrame>
           </PageBoundary>
           <KeptTerminal />
         </main>
@@ -199,6 +202,23 @@ function KeptTerminal() {
   useEffect(() => { if (visible) setOpened(true) }, [visible])
   if (!opened) return null
   return <ErrorBoundary resetKey={pathname}><Suspense fallback={null}><TerminalPage visible={visible} /></Suspense></ErrorBoundary>
+}
+
+/**
+ * Read-only accounts can look at every page, but the page's controls are disabled (a disabled fieldset
+ * covers buttons, inputs and selects; links still work). The Users page stays open so anyone can change
+ * their own password. The server enforces this regardless: see backend services/permissions.py.
+ */
+function ReadOnlyFrame({ readOnly, children }) {
+  const { pathname } = useLocation()
+  const locked = readOnly && pathname !== '/users'
+  return (
+    <fieldset disabled={locked} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+      {locked && <div className="card" style={{ marginBottom: 12, fontSize: 12, color: 'var(--text-muted)' }}>
+        Read-only account: you can look around, but changes are turned off.</div>}
+      {children}
+    </fieldset>
+  )
 }
 
 /** One page crashing shows an error in its place; navigating away clears it. */

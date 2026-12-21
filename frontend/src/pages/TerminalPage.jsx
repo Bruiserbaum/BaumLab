@@ -354,7 +354,8 @@ function HostForm({ api, initial, onSaved, onClose }) {
 /** Stays mounted once opened (see KeptTerminal in main.jsx), so its sessions survive leaving the page. */
 export default function TerminalPage({ visible = true }) {
   const api = useApi()
-  const { isAdmin } = useAuth()
+  const { canUse } = useAuth()
+  const allowed = canUse('terminal')
   const [hosts, setHosts] = useState(null)
   const [locked, setLocked] = useState('')
   const [tabs, setTabs] = useState([])
@@ -372,7 +373,7 @@ export default function TerminalPage({ visible = true }) {
     if (r.ok) { setHosts(data); setLocked('') }
     else { setHosts([]); setLocked(data.detail || `HTTP ${r.status}`) }
   }
-  useEffect(() => { if (isAdmin) load() }, [isAdmin])
+  useEffect(() => { if (allowed) load() }, [allowed])
 
   // Links from the Services page: ?host=<id> opens a tab, ?service=<id> starts "Add host" pre-filled
   useEffect(() => {
@@ -430,7 +431,7 @@ export default function TerminalPage({ visible = true }) {
     await call(api, `${API}/hosts/${hostId}/trust-reset`, { method: 'POST' })
   }
 
-  if (!isAdmin) return <div><h1>Terminal</h1><p style={{ color: 'var(--text-muted)' }}>Admin access required.</p></div>
+  if (!allowed) return <div><h1>Terminal</h1><p style={{ color: 'var(--text-muted)' }}>This needs the Terminal permission — ask an admin.</p></div>
   if (!hosts) return <div><h1>Terminal</h1><p style={{ color: 'var(--text-muted)' }}>Loading…</p></div>
 
   const shown = hosts.filter(h => !filter || `${h.name} ${h.address} ${h.username}`.toLowerCase().includes(filter.toLowerCase()))

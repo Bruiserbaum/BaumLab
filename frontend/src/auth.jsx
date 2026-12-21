@@ -122,8 +122,14 @@ export function AuthProvider({ children }) {
     setUser(null)
   }, [])
 
+  // Mirrors services/permissions.py: admins can do everything; read-only accounts change nothing;
+  // everyone else can use the areas an admin granted (terminal, docker, nmap).
+  const readOnly = !!user && !user.is_admin && !!user.read_only
+  const canUse = area => !!user && (!!user.is_admin || (!user.read_only && (user.grants || []).includes(area)))
+
   return (
-    <AuthContext.Provider value={{ token, user, login, completeMfaLogin, logout, isAdmin: user?.is_admin ?? false, authChecking }}>
+    <AuthContext.Provider value={{ token, user, login, completeMfaLogin, logout, isAdmin: user?.is_admin ?? false,
+                                   readOnly, canUse, authChecking }}>
       {children}
     </AuthContext.Provider>
   )

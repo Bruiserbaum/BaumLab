@@ -8,6 +8,7 @@ from datetime import datetime
 from ..database import get_session, engine
 from ..models.portainer import ContainerSnapshot
 from ..services.auth import get_current_user, require_admin
+from ..services.permissions import require_area
 from ..services.config_service import read_config, write_config, encrypt, decrypt
 from ..services.portainer_client import fetch_containers, upsert_containers, container_action, container_logs
 
@@ -150,7 +151,7 @@ def connection_status(session: Session = Depends(get_session)):
     return result
 
 
-@router.post("/poll", dependencies=[Depends(require_admin)])
+@router.post("/poll", dependencies=[Depends(require_area("docker"))])
 async def trigger_poll():
     """Manually trigger an immediate poll of all connections."""
     await _poll_all()
@@ -223,7 +224,7 @@ class ContainerActionIn(BaseModel):
     action: str              # start | stop | restart
 
 
-@router.post("/containers/action", dependencies=[Depends(require_admin)])
+@router.post("/containers/action", dependencies=[Depends(require_area("docker"))])
 async def run_container_action(data: ContainerActionIn):
     try:
         await container_action(data.connection, data.endpoint_id, data.container, data.action)
@@ -235,7 +236,7 @@ async def run_container_action(data: ContainerActionIn):
     return {"ok": True}
 
 
-@router.get("/containers/logs", dependencies=[Depends(require_admin)])
+@router.get("/containers/logs", dependencies=[Depends(require_area("docker"))])
 async def get_container_logs(connection: str, endpoint_id: int, container: str, tail: int = 200):
     try:
         return {"logs": await container_logs(connection, endpoint_id, container, min(max(tail, 10), 2000))}

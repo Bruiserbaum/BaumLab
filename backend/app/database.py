@@ -78,6 +78,9 @@ def migrate_db():
         "ALTER TABLE monitortarget ADD COLUMN external_port INTEGER",
         # Bumped on password / 2FA changes so older login tokens stop working
         "ALTER TABLE user ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0",
+        # Read-only accounts and per-area grants. Existing users keep today's access: operators, no grants.
+        "ALTER TABLE user ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT 0",
+        "ALTER TABLE user ADD COLUMN grants TEXT NOT NULL DEFAULT ''",
         # "Latest result per monitor" (monitor loop, status page) without sorting every row of a target
         "CREATE INDEX IF NOT EXISTS ix_monitorresult_target_checked ON monitorresult (target_id, checked_at)",
     ]
