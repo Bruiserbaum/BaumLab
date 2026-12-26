@@ -60,6 +60,35 @@ _OIDC_CLIENT_SECRET = os.getenv("OIDC_CLIENT_SECRET", "")
 _OIDC_REDIRECT_URI  = os.getenv("OIDC_REDIRECT_URI", "")
 _OIDC_FRONTEND_URL  = os.getenv("OIDC_FRONTEND_URL", "").rstrip("/")
 
+# ── Roles for Authentik sign-ins ──────────────────────────────────────────────
+# BaumLab admins control Docker, the vault and SSH, so signing in through Authentik never makes
+# someone an admin by itself: they have to be in SSO_ADMIN_GROUP.
+_SSO_ALLOWED_GROUP = os.getenv("SSO_ALLOWED_GROUP", "").strip()
+_SSO_ADMIN_GROUP   = os.getenv("SSO_ADMIN_GROUP", "").strip()
+
+
+def _sso_allowed(groups: set[str]) -> bool:
+    return not _SSO_ALLOWED_GROUP or bool(groups & {_SSO_ALLOWED_GROUP, _SSO_ADMIN_GROUP} - {""})
+
+
+def _apply_sso_role(user: User, groups: set[str]) -> bool:
+    """Give an SSO-only account the role its Authentik groups say. Returns True if that changed it.
+    Without SSO_ADMIN_GROUP roles are managed on the Users page. Accounts with a password (such as
+    the initial admin) are never touched, so a group mistake can't take away the way back in."""
+    if not _SSO_ADMIN_GROUP or user.hashed_password:
+        return False
+    is_admin = _SSO_ADMIN_GROUP in groups
+    changed = bool(user.is_admin) != is_admin
+    user.is_admin = is_admin
+    return changed
+
+
+def _sso_refused(username: str, request: Request):
+    ip = _client_ip(request)
+    log_collector.security("login-failed", f"SSO sign-in refused for {username!r} from {ip}: "
+                           f"not in the Authentik group {_SSO_ALLOWED_GROUP!r}", ip)
+
+
 _oidc_discovery: dict = {}
 
 
@@ -309,9 +338,16 @@ def header_login(request: Request, session: Session = Depends(get_session)):
     username = request.headers.get("X-authentik-username", "").strip()
     if not username:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No Authentik header present")
+    # Authentik sends group names separated by "|"
+    groups = {g.strip() for g in request.headers.get("X-authentik-groups", "").split("|") if g.strip()}
+    if not _sso_allowed(groups):
+        _sso_refused(username, request)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your Authentik account isn't allowed to use BaumLab")
     user = session.exec(select(User).where(User.username == username)).first()
-    if not user:
-        user = User(username=username, hashed_password="", is_admin=True)
+    is_new = user is None
+    if is_new:
+        user = User(username=username, hashed_password="")
+    if _apply_sso_role(user, groups) or is_new:
         session.add(user)
         session.commit()
         session.refresh(user)
@@ -342,6 +378,7 @@ def oidc_login():
 
 @router.get("/oidc/callback")
 def oidc_callback(
+    request: Request,
     code: str = None,
     state: str = None,
     error: str = None,
@@ -391,16 +428,25 @@ def oidc_callback(
     if not sub:
         return RedirectResponse(f"{base}/?oidc_error=no_sub")
 
+    # "groups" comes with Authentik's default `profile` scope
+    claimed = userinfo.get("groups")
+    groups = {str(g) for g in claimed} if isinstance(claimed, list) else set()
+    if not _sso_allowed(groups):
+        _sso_refused(str(userinfo.get("preferred_username") or sub), request)
+        return RedirectResponse(f"{base}/?oidc_error=not_allowed_to_use_BaumLab")
+
     # Find or create local user
     user = session.exec(select(User).where(User.oidc_sub == sub)).first()
-    if not user:
+    is_new = user is None
+    if is_new:
         preferred = userinfo.get("preferred_username") or userinfo.get("email") or sub
         username = preferred
         counter = 1
         while session.exec(select(User).where(User.username == username)).first():
             username = f"{preferred}_{counter}"
             counter += 1
-        user = User(username=username, hashed_password="", oidc_sub=sub, is_admin=True)
+        user = User(username=username, hashed_password="", oidc_sub=sub)
+    if _apply_sso_role(user, groups) or is_new:
         session.add(user)
         session.commit()
         session.refresh(user)

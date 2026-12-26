@@ -44,8 +44,8 @@ function PassphraseCard({ api, status, onChange, notify }) {
         </button>
       </div>
       <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-        Encrypts the secrets inside every kit (environment variables, settings). It's what lets you open a kit after
-        BaumLab itself is gone — on a fresh BaumLab, or with the <code>decrypt-secrets.py</code> script inside each kit.
+        Encrypts every kit: settings, data and database dumps. It's what lets you open a kit after BaumLab itself is
+        gone — on a fresh BaumLab, or with the <code>open-kit.py</code> script stored next to the kits.
         <b> Keep a copy in your password manager or on paper: BaumLab can't show it again.</b>
       </p>
       {open && (
@@ -267,9 +267,9 @@ function KitForm({ api, initial, destinations, services, onSaved, onCancel, noti
     <form className="card" onSubmit={save}>
       <h2 style={{ marginTop: 0, fontSize: 15, color: 'var(--text)' }}>{editing ? `Edit ${initial.name}` : 'New recovery kit'}</h2>
       <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--text-muted)' }}>
-        Everything needed to rebuild one service from nothing: its compose definition, environment (encrypted with the
-        recovery passphrase), every volume and folder it mounts, live database dumps, and a RESTORE.md — collected
-        through Portainer from whichever host it runs on.
+        Everything needed to rebuild one service from nothing: its compose definition, environment, every volume and folder
+        it mounts, live database dumps, and a RESTORE.md, all encrypted with the recovery passphrase — collected through
+        Portainer from whichever host it runs on.
       </p>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
         <div>
@@ -379,7 +379,7 @@ function RestoreForm({ api, kit, archive, sources, onDone, onCancel }) {
   const [form, setForm] = useState({
     connection: kit.connection, endpoint_id: kit.endpoint_id,
     stack_name: (kit.project || kit.name).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+/, ''),
-    restore_data: true, deploy: true, import_databases: false, replace_existing: false, passphrase: '',
+    restore_data: true, deploy: true, import_databases: true, replace_existing: false, passphrase: '',
   })
   const [error, setError] = useState('')
   const set = patch => setForm(f => ({ ...f, ...patch }))
@@ -422,7 +422,7 @@ function RestoreForm({ api, kit, archive, sources, onDone, onCancel }) {
       </div>
       {[['restore_data', 'Recreate volumes and folders, and copy the data back'],
         ['deploy', 'Deploy the stack in Portainer with its saved environment'],
-        ['import_databases', 'Import the database dumps after deploying (only for an empty database — not needed when the data is copied back)'],
+        ['import_databases', 'Load databases from their dumps instead of the copied database files (recommended; the rest of the stack is stopped meanwhile)'],
         ['replace_existing', 'Replace existing data — overwrite volumes / folders that already exist on that host']].map(([k, label]) => (
         <label key={k} style={{ display: 'flex', gap: 6, fontSize: 13, marginBottom: 6, color: k === 'replace_existing' && form[k] ? 'var(--red)' : undefined }}>
           <input type="checkbox" checked={form[k]} onChange={e => set({ [k]: e.target.checked })} /> {label}
@@ -468,7 +468,10 @@ function KitArchives({ api, kit, onClose, notify }) {
           <tbody>
             {archives.map(a => (
               <tr key={a.name} style={restoring === a.name ? { background: 'var(--bg2)' } : {}}>
-                <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{a.name}</td>
+                <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{a.name}{' '}
+                  {!a.name.endsWith('.enc') && <span className="badge badge-yellow"
+                    title="Made before kits were encrypted: anyone who can open the destination can read its data. Delete it once you have a newer kit.">not encrypted</span>}
+                </td>
                 <td>{fmtBytes(a.size)}</td>
                 <td style={{ fontSize: 12 }}>{fullDate(a.modified)}</td>
                 <td><button className="secondary" onClick={() => setRestoring(a.name)}>Restore…</button></td>

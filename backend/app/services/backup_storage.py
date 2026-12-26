@@ -146,13 +146,13 @@ def download(dest: BackupDestination, remote_file: str, local_file: str) -> tupl
 
 
 def list_archives(dest: BackupDestination, sub_dir: str = "") -> list[dict]:
-    """[{name, size, modified}] of .tar.gz files, newest first."""
+    """[{name, size, modified}] of .tar.gz and .tar.gz.enc files, newest first."""
     rc, out, err = _run(dest, "lsjson", _target(dest, sub_dir), "--files-only", timeout=120)
     if rc != 0:
         raise RuntimeError(err.strip()[:300] or "listing failed")
     items = [
         {"name": i.get("Name", ""), "size": i.get("Size", 0), "modified": i.get("ModTime", "")}
-        for i in json.loads(out or "[]") if i.get("Name", "").endswith(".tar.gz")
+        for i in json.loads(out or "[]") if i.get("Name", "").endswith((".tar.gz", ".tar.gz.enc"))
     ]
     return sorted(items, key=lambda i: i["modified"], reverse=True)
 
@@ -162,7 +162,7 @@ def apply_retention(dest: BackupDestination, sub_dir: str, days: int, name_prefi
     destination folder never delete each other's backups (BaumLabBackup deleted everything)."""
     includes = []
     for prefix in dict.fromkeys(name_prefixes):
-        includes += ["--include", f"{prefix}_*.tar.gz"]
+        includes += ["--include", f"{prefix}_*.tar.gz", "--include", f"{prefix}_*.tar.gz.enc"]
     rc, out, err = _run(dest, "delete", _target(dest, sub_dir), f"--min-age={days}d", "--max-depth=1", *includes)
     return None if rc == 0 else err.strip()[:300]
 

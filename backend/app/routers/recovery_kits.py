@@ -1,4 +1,4 @@
-"""Recovery kits (Backups → Recovery kits) and the recovery passphrase that encrypts their secrets."""
+"""Recovery kits (Backups → Recovery kits) and the recovery passphrase that encrypts them."""
 import asyncio
 import json
 import re
@@ -21,7 +21,7 @@ from ..services.config_service import read_config
 
 router = APIRouter(prefix="/api/backups", tags=["recovery-kits"], dependencies=[Depends(require_admin)])
 
-_ARCHIVE = re.compile(r"^kit_[^/\\]+\.tar\.gz$")
+_ARCHIVE = re.compile(r"^kit_[^/\\]+\.tar\.gz(\.enc)?$")
 _STACK_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]*$")     # what compose accepts as a project name
 
 
@@ -211,7 +211,7 @@ class KitRestoreIn(BaseModel):
     stack_name: str
     restore_data: bool = True
     deploy: bool = True
-    import_databases: bool = False
+    import_databases: bool = True
     replace_existing: bool = False
     passphrase: Optional[str] = None           # only needed if the kit was sealed with an older passphrase
 
