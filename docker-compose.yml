@@ -55,6 +55,10 @@ services:
       - AUTHENTIK_HEADER_AUTH=${AUTHENTIK_HEADER_AUTH:-false}
       # Shared secret NPM sends as X-BaumLab-Proxy-Secret — required for the vault when header auth is on
       - AUTHENTIK_PROXY_SECRET=${AUTHENTIK_PROXY_SECRET:-}
+      # Authentik groups: who may sign in through SSO (empty = everyone Authentik lets through), and who
+      # becomes a BaumLab admin (empty = nobody automatically; set roles on the Users page)
+      - SSO_ALLOWED_GROUP=${SSO_ALLOWED_GROUP:-}
+      - SSO_ADMIN_GROUP=${SSO_ADMIN_GROUP:-}
       # Credential vault encryption key (falls back to SECRET_KEY). Back it up — losing it loses the vault.
       - VAULT_KEY=${VAULT_KEY:-}
       # Other sites allowed full API access from a browser (comma-separated); empty = plain GETs only
