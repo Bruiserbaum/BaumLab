@@ -119,11 +119,12 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
 ### Backups (merged from BaumLabBackup)
 - **Recovery kits** — everything needed to rebuild a Docker service from nothing, on any host Portainer manages (no agent needed):
   - the compose definition (Portainer's stack file, or one reconstructed from the containers' settings), with exact image versions
-  - the environment and container settings, encrypted with a **recovery passphrase** you keep outside BaumLab — each kit carries a small `decrypt-secrets.py`, so it can be opened without BaumLab
+  - the environment and container settings
   - every volume and bind mount (media folders can be excluded), copied live or with the service briefly stopped
+  - **the whole kit is encrypted** (AES-256-GCM) with a **recovery passphrase** you keep outside BaumLab, because the data and database dumps hold secrets too. A small `open-kit.py` is stored next to the kits, so they can be opened without BaumLab. Kits made before 1.23 are not encrypted: they're marked in the list and can still be restored
   - live dumps of Postgres, MySQL / MariaDB and MongoDB containers, using the credentials already in their environment
   - a `RESTORE.md` with step-by-step manual rebuild instructions for that service
-  - **one-click restore** to any Portainer environment: recreate volumes and folders, copy the data back, deploy the stack with its environment, optionally import the database dumps
+  - **one-click restore** to any Portainer environment: recreate volumes and folders, copy the data back, deploy the stack with its environment, and load the databases from their dumps while the rest of the stack is stopped. An import that isn't complete fails the restore and leaves the other containers stopped
   - **Hardened**: dumps are retried and checked for their end marker; if one still fails, the service is stopped and its files copied cold instead, then started again (databases first) and watched until it's running and healthy — with a critical alert if it doesn't come back. Every copy is re-read to catch truncation, scratch space is checked before and during the run, the packed kit is re-read before upload, the uploaded size is confirmed at the destination, and old kits are only pruned after a complete one is stored
   - **Weekly verification** (and a Verify button): the newest kit is downloaded and checked end to end — archive integrity, every data copy and dump, the compose file, and that the current passphrase still opens its secrets
 - **Container jobs**: archive Docker volumes and bind mounts, optional PostgreSQL / MySQL dump, optionally stop containers for a consistent copy (restarted before the upload), cron schedules and retention
@@ -285,6 +286,8 @@ docker compose up -d
 | `OIDC_FRONTEND_URL` | *(empty)* | Only needed when API and frontend are on different ports with no shared proxy |
 | `AUTHENTIK_HEADER_AUTH` | `false` | Log in from NPM forward-auth headers |
 | `AUTHENTIK_PROXY_SECRET` | — | Shared secret NPM must send as `X-BaumLab-Proxy-Secret`; **required with header auth** |
+| `SSO_ALLOWED_GROUP` | *(empty)* | Authentik group allowed to sign in to BaumLab through SSO. Empty: everyone Authentik lets through |
+| `SSO_ADMIN_GROUP` | *(empty)* | Authentik group whose members are BaumLab admins. Empty: roles are set on the Users page |
 | `VAULT_KEY` | *(SECRET_KEY)* | Credential vault encryption key — back it up |
 | `TZ` | `UTC` | Time zone for backup schedules, e.g. `America/New_York` |
 | `CORS_ORIGINS` | *(empty)* | Other origins (comma-separated) allowed full API access from a browser. Empty: other sites may only make plain GETs, such as reading the public status |
@@ -332,6 +335,16 @@ BaumLab supports OIDC login via Authentik. When enabled, a **Login with Authenti
 4. Rebuild and restart: `docker compose up -d --build`
 
 First-time SSO users get a local account created automatically. OIDC users cannot log in with a password — their account is linked to the Authentik subject ID.
+
+### Who gets in, and who is an admin
+
+A new account created by an Authentik sign-in is a **standard user**. BaumLab admins control Docker, the vault and SSH, so admin rights have to be given on purpose:
+
+- Set `SSO_ADMIN_GROUP` to an Authentik group name. SSO accounts in it are admins and all others are not, checked at every sign-in. Or leave it empty and set roles on the Users page.
+- Set `SSO_ALLOWED_GROUP` to refuse everyone outside that group (admins in `SSO_ADMIN_GROUP` are always let in).
+- Accounts with a BaumLab password, such as the initial admin, are never changed by these groups.
+- Removing someone from a group takes effect at their next sign-in. To cut access at once, use the Users page.
+- Accounts created before 1.23 were all made admins and stay that way until `SSO_ADMIN_GROUP` is set. Check the Users page.
 
 ### Forward-auth header login (NPM)
 

@@ -4,11 +4,15 @@ Synchronous Docker API access to any Portainer environment, through Portainer's 
 and move large tar streams — so everything streams to and from files instead of memory.
 """
 import json
+import time
 from typing import Optional
 
 import httpx
 
 from .portainer_client import _connection
+
+# Portainer's stack status while a deployment is still running, and once it has failed
+STACK_DEPLOYING, STACK_ERROR = 3, 4
 
 HELPER_IMAGE = "alpine:3.20"       # tiny image used to read/write volumes on the target host
 
@@ -183,4 +187,20 @@ class PortainerDocker:
             r = self.http.post("/api/stacks", params={"type": 2, "method": "string", "endpointId": self.endpoint_id},
                                json=body, timeout=httpx.Timeout(60.0, read=1800.0))
         _check(r, f"Deploy stack {name}")
-        return r.json()
+        return self._deployed(name, r.json())
+
+    def _deployed(self, name: str, stack: dict, timeout: int = 1800) -> dict:
+        """Recent Portainer versions answer at once and deploy in the background, so a 200 doesn't mean
+        the stack is up. Wait for the result; older versions report a finished stack straight away."""
+        deadline = time.monotonic() + timeout
+        while stack.get("Status") == STACK_DEPLOYING:
+            if time.monotonic() > deadline:
+                raise DockerAPIError(f"Deploy stack {name}: still not finished after {timeout // 60} minutes")
+            time.sleep(2)
+            r = self.http.get(f"/api/stacks/{stack['Id']}")
+            _check(r, f"Deploy stack {name}")
+            stack = r.json()
+        if stack.get("Status") == STACK_ERROR:
+            reason = next((s["Message"] for s in reversed(stack.get("DeploymentStatus") or []) if s.get("Message")), "")
+            raise DockerAPIError(f"Deploy stack {name}: {reason[:300] or 'Portainer reports it failed'}")
+        return stack

@@ -2,7 +2,11 @@
 Recovery kits: everything needed to rebuild one Docker service from nothing, collected through
 Portainer from any host it manages — no agent on the host.
 
-Kit archive layout (kit_<name>_<ts>.tar.gz → kit_<name>_<ts>/):
+Stored as kit_<name>_<ts>.tar.gz.enc, encrypted as a whole with the recovery passphrase because the
+data and database dumps hold secrets too. open-kit.py, stored next to the kits, opens one without BaumLab.
+Kits made before 1.23 are plain .tar.gz files; those can still be verified and restored.
+
+Archive layout (kit_<name>_<ts>/):
     RESTORE.md               step-by-step rebuild instructions for this service
     manifest.json            what's in the kit and where it came from
     stack/docker-compose.yml Portainer's stack file, or one reconstructed from the containers
@@ -12,7 +16,9 @@ Kit archive layout (kit_<name>_<ts>.tar.gz → kit_<name>_<ts>/):
     databases/*              live dumps of detected Postgres / MySQL / MariaDB / Mongo containers
 
 Restore recreates the volumes and bind paths on a chosen Portainer environment, copies the data
-in, deploys the stack with its environment, and can import the database dumps.
+in, deploys the stack with its environment, and imports the database dumps. A database that has a dump
+starts empty and is loaded from it while the rest of the stack is stopped: files copied from a running
+database may be inconsistent, and don't work on another CPU architecture.
 """
 import json
 import os
@@ -37,6 +43,7 @@ from .portainer_docker import HELPER_IMAGE, PortainerDocker
 # Mounts that are host plumbing, not service data
 _SKIP_PREFIXES = ("/var/run", "/run", "/dev", "/proc", "/sys")
 _SKIP_EXACT = {"/etc/localtime", "/etc/timezone", "/etc/hosts", "/etc/resolv.conf", "/etc/hostname"}
+_PORTAINER_DIR = re.compile(r"^/data/compose/\d+/")        # where Portainer resolves ./paths of a stack
 _DROP_LABELS = ("com.docker.compose.", "org.opencontainers.", "desktop.docker.io")
 
 
@@ -88,18 +95,44 @@ _DUMP = {
                          '--password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin}'),
 }
 _IMPORT = {
-    "postgres": 'psql -v ON_ERROR_STOP=0 -U "${POSTGRES_USER:-postgres}" -d postgres -f "$F"',
+    "postgres": 'printf "\\nSELECT 1 AS baumlab_import_reached_the_end;\\n" >> "$F"; '
+                'psql -q -v ON_ERROR_STOP=0 -U "${POSTGRES_USER:-postgres}" -d postgres -f "$F"',
     "mysql": 'P="${MYSQL_ROOT_PASSWORD:-$MARIADB_ROOT_PASSWORD}"; U=root; '
              'if [ -z "$P" ]; then U="${MYSQL_USER:-$MARIADB_USER}"; P="${MYSQL_PASSWORD:-$MARIADB_PASSWORD}"; fi; '
              'C=$(command -v mariadb || command -v mysql); "$C" -u"$U" -p"$P" < "$F"',
     "mongo": 'mongorestore --drop --archive="$F" ${MONGO_INITDB_ROOT_USERNAME:+--username "$MONGO_INITDB_ROOT_USERNAME" '
              '--password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin}',
 }
+# Over TCP: on a first start the images run a temporary server that only listens on the socket, then restart
 _READY = {
-    "postgres": 'pg_isready -U "${POSTGRES_USER:-postgres}"',
-    "mysql": 'C=$(command -v mariadb-admin || command -v mysqladmin); "$C" ping --silent',
+    "postgres": 'pg_isready -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}"',
+    "mysql": 'C=$(command -v mariadb-admin || command -v mysqladmin); "$C" -h127.0.0.1 --protocol=tcp ping --silent',
     "mongo": 'mongosh --quiet --eval "db.runCommand({ping:1})" || mongo --quiet --eval "db.runCommand({ping:1})"',
 }
+
+
+# Where the images keep the database files themselves
+_DB_FILES = {"postgres": "/var/lib/postgresql", "mysql": "/var/lib/mysql", "mongo": "/data/db"}
+
+# psql carries on after an error and still exits 0, so its messages decide. These two always appear, because
+# the dump recreates the role that is loading it; anything else means the data isn't all there. It also says
+# nothing at all about a statement that never ends, hence the query added after the dump.
+_PG_REACHED_END = "baumlab_import_reached_the_end"
+_PG_ERROR = re.compile(r"\b(?:ERROR|FATAL|PANIC):\s+(.*)")
+_PG_HARMLESS = re.compile(r'current user cannot be dropped|role "[^"]*" already exists')
+
+
+def import_problem(kind: str, code: int, stdout: str, stderr: str) -> Optional[str]:
+    """Why a database import can't be trusted, or None if everything was loaded."""
+    if code != 0:
+        return f"exit {code}: {stderr[-300:]}"
+    if kind == "postgres":
+        errors = [e for e in _PG_ERROR.findall(stderr) if not _PG_HARMLESS.match(e)]
+        if errors:
+            return f"{len(errors)} error(s), first: {errors[0][:200]}"
+        if _PG_REACHED_END not in stdout:
+            return "the dump broke off in the middle of a statement"
+    return None
 
 
 # ── Discovery (for the kit form) ───────────────────────────────────────────────
@@ -375,7 +408,7 @@ def run_kit_backup(kit_id: int):
         return
     run: Optional[_Run] = None
     kit = None
-    tmp_dir = archive = None
+    work_dir = None
     stopped: list[str] = []
     d: Optional[PortainerDocker] = None
     try:
@@ -393,7 +426,9 @@ def run_kit_backup(kit_id: int):
 
         name, stamp = dk.safe_name(kit.name), _stamp()
         root = f"kit_{name}_{stamp}"
-        tmp_dir = os.path.join(dk.BACKUP_TMP_DIR, root)
+        work_dir = os.path.join(dk.BACKUP_TMP_DIR, f"{root}_work")
+        os.makedirs(work_dir, mode=0o700)        # the scratch folder is on the host, and this holds secrets
+        tmp_dir = os.path.join(work_dir, root)
         for sub in ("stack", "data", "databases"):
             os.makedirs(os.path.join(tmp_dir, sub))
 
@@ -582,19 +617,30 @@ def run_kit_backup(kit_id: int):
         with open(os.path.join(tmp_dir, "RESTORE.md"), "w") as fh:
             fh.write(restore_doc(manifest))
 
-        # 5. Pack, check the archive reads back cleanly, upload and confirm what landed
+        # 5. Pack, encrypt, check that what will be uploaded opens and reads back, upload and confirm what landed
         _ensure_space(MIN_FREE // 2, "packing the kit")
-        archive = os.path.join(dk.BACKUP_TMP_DIR, f"{root}.tar.gz")
-        with tarfile.open(archive, "w:gz") as tar:
+        packed = os.path.join(work_dir, f"{root}.tar.gz")
+        with tarfile.open(packed, "w:gz") as tar:
             tar.add(tmp_dir, arcname=root)
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        tmp_dir = None
-        why = tar_problem(archive)
+        _ensure_space(os.path.getsize(packed) * 2 + MIN_FREE // 2, "encrypting the kit")
+        archive = packed + ".enc"
+        rc.seal_file(packed, archive, passphrase)
+        os.remove(packed)
+        rc.unseal_file(archive, packed, passphrase)
+        why = tar_problem(packed)
+        os.remove(packed)
         if why:
             raise RuntimeError(f"The packed kit doesn't read back cleanly: {why}")
         size = os.path.getsize(archive)
         run.log(f"Uploading {size:,} bytes…")
         _verified_upload(run, dest, archive, kit_dir(kit))
+        opener = os.path.join(work_dir, rc.OPEN_KIT_NAME)
+        with open(opener, "w") as fh:
+            fh.write(rc.OPEN_KIT_SCRIPT)
+        ok, msg = st.upload(dest, opener, kit_dir(kit))
+        if not ok:
+            run.log(f"  Couldn't store {rc.OPEN_KIT_NAME} next to the kit: {msg}", warning=True)
         if kit.retention_days > 0 and not problems:
             # Old kits are only pruned after a complete, verified one is safely stored
             err = st.apply_retention(dest, kit_dir(kit), kit.retention_days, [f"kit_{name}"])
@@ -619,16 +665,29 @@ def run_kit_backup(kit_id: int):
                 _service_down_alert(kit, failed)
         if d:
             d.http.close()
-        if tmp_dir:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        if archive and os.path.exists(archive):
-            os.remove(archive)
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
         _release("kit", kit_id)
 
 
 def run_name(kit_id: int) -> str:
     kit, _ = _load(kit_id)
     return kit.name if kit else f"kit {kit_id}"
+
+
+def _open_kit(local: str, into: str, passphrase: str) -> str:
+    """Decrypt (unless the kit predates encryption), check and unpack a downloaded kit. Returns its folder."""
+    if local.endswith(".enc"):
+        plain = local[:-len(".enc")]
+        rc.unseal_file(local, plain, passphrase)
+        os.remove(local)
+        local = plain
+    why = tar_problem(local)
+    if why:
+        raise RuntimeError(f"Archive damaged: {why}")
+    root = _extract(local, into)
+    os.remove(local)
+    return root
 
 
 # ── Verification: download the newest kit and check it end to end ──────────────
@@ -665,17 +724,17 @@ def run_kit_verify(kit_id: int):
         newest = archives[0]
         _ensure_space(int(newest["size"]) * 3 + MIN_FREE // 2, "downloading and unpacking the kit")
         tmp_dir = os.path.join(dk.BACKUP_TMP_DIR, f"kit_verify_{kit_id}_{_stamp()}")
+        os.makedirs(tmp_dir, mode=0o700)
         os.makedirs(os.path.join(tmp_dir, "dl"))
         local = os.path.join(tmp_dir, "dl", newest["name"])
         run.log(f"Checking {newest['name']} ({int(newest['size']):,} bytes)")
         ok, msg = st.download(dest, f"{kit_dir(kit)}/{newest['name']}", local)
         if not ok:
             raise RuntimeError(f"Download failed: {msg}")
-        why = tar_problem(local)
-        if why:
-            raise RuntimeError(f"Archive damaged: {why}")
-        root = _extract(local, os.path.join(tmp_dir, "kit"))
-        os.remove(local)
+        root = _open_kit(local, os.path.join(tmp_dir, "kit"), rc.passphrase() or "")
+        if not newest["name"].endswith(".enc"):
+            run.log("  This kit was made before kits were encrypted: its data and database dumps are readable by "
+                    "anyone who can open the destination. Make a new kit, then delete this one", warning=True)
         manifest = json.load(open(os.path.join(root, "manifest.json")))
         issues = list(manifest.get("problems") or [])
 
@@ -793,11 +852,14 @@ def restore_doc(m: dict) -> str:
     lines += ["", "Images in use when this kit was made (pin with `image@digest` to get exactly these):", ""]
     lines += [f"- {i['container']}: `{i['image']}`" + (f" — `{i['digest']}`" if i.get("digest") else "") for i in m["images"]]
     if m["databases"]:
-        lines += ["", "### 4. Databases (only if the copied data volume won't start)", "",
-                  "The data volumes above already contain the databases. These dumps are a safety net — e.g. for a",
-                  "newer database version. Load one into the freshly started, empty database container:", ""]
+        lines += ["", "### 4. Databases", "",
+                  "Load databases from these dumps rather than from the copied database folders: files copied from a",
+                  "running database may be inconsistent, and don't work on another CPU architecture. Leave the database's",
+                  "own volume empty in step 2, start **only** the database container, load its dump, then start the rest.",
+                  "For Postgres, `current user cannot be dropped` and `role … already exists` are expected; any other",
+                  "ERROR means the data is not all there.", ""]
         for db in m["databases"]:
-            cmd = {"postgres": f"docker exec -i {db['container']} psql -U postgres -d postgres < {db['file']}",
+            cmd = {"postgres": f"docker exec -i {db['container']} sh -c 'psql -U \"${{POSTGRES_USER:-postgres}}\" -d postgres' < {db['file']}",
                    "mysql": f"docker exec -i {db['container']} sh -c 'mysql -uroot -p\"$MYSQL_ROOT_PASSWORD\"' < {db['file']}",
                    "mongo": f"docker exec -i {db['container']} mongorestore --drop --archive < {db['file']}"}[db["type"]]
             lines.append(f"- {db['container']} ({db['type']}): `{cmd}`")
@@ -828,6 +890,11 @@ def _single_file(tar_path: str) -> bool:
     return len(members) == 1 and members[0].isreg()
 
 
+def _empty(tar_path: str) -> bool:
+    with tarfile.open(tar_path) as t:
+        return all(m.isdir() for m in t)
+
+
 def _volume_name(e: dict, old_project: Optional[str], new_project: str) -> str:
     labels = e.get("labels") or {}
     if old_project and labels.get("com.docker.compose.project") == old_project and labels.get("com.docker.compose.volume"):
@@ -854,14 +921,14 @@ def run_kit_restore(kit_id: int, filename: str, connection: str, endpoint_id: in
         if not dest:
             raise RuntimeError("Destination no longer exists")
         tmp_dir = os.path.join(dk.BACKUP_TMP_DIR, f"kit_restore_{kit_id}_{_stamp()}")
+        os.makedirs(tmp_dir, mode=0o700)
         os.makedirs(os.path.join(tmp_dir, "dl"))
         local = os.path.join(tmp_dir, "dl", filename)
         run.log(f"Downloading {filename}…")
         ok, msg = st.download(dest, f"{kit_dir(kit)}/{filename}", local)
         if not ok:
             raise RuntimeError(f"Download failed: {msg}")
-        root = _extract(local, os.path.join(tmp_dir, "kit"))   # its own folder: _extract returns the single entry
-        os.remove(local)
+        root = _open_kit(local, os.path.join(tmp_dir, "kit"), passphrase or rc.passphrase() or "")
         manifest = json.load(open(os.path.join(root, "manifest.json")))
         secrets = rc.unseal(open(os.path.join(root, "secrets.enc")).read(), passphrase or rc.passphrase() or "")
         old_project = manifest.get("project")
@@ -872,12 +939,22 @@ def run_kit_restore(kit_id: int, filename: str, connection: str, endpoint_id: in
             if deploy and any(s.get("Name") == project for s in d.stacks()):
                 raise RuntimeError(f"A stack named {project} already exists on that environment — remove it or restore under another name")
 
+            # Databases that will be loaded from their dump start without the copied files
+            dumped = {db["container"]: db["type"] for db in manifest.get("databases") or []} \
+                if deploy and import_databases else {}
+            for db in manifest["databases"] if dumped else []:
+                why = dump_problem(db["type"], os.path.join(root, db["file"]))
+                if why:                          # before anything on the host is touched
+                    raise RuntimeError(f"Can't restore {db['container']} from this kit: {why}")
             volume_names = {}
+            moved: set[str] = set()              # folders the new stack won't look in
             if restore_data:
                 d.pull(HELPER_IMAGE)
                 for e in manifest["data"]:
                     if e.get("excluded") or not e.get("archive"):
                         continue
+                    db_files = _DB_FILES.get(dumped.get(e["container"]))
+                    from_dump = bool(db_files) and (e["destination"].rstrip("/") + "/").startswith(db_files + "/")
                     if e["type"] == "volume":
                         target = volume_names.get(e["name"]) or _volume_name(e, old_project, project)
                         if target in volume_names.values():
@@ -895,10 +972,24 @@ def run_kit_restore(kit_id: int, filename: str, connection: str, endpoint_id: in
                         bind, put_at, top = f"{target}:/restore/v", "/restore", "v"
                     else:
                         source = e["source"]
-                        if _single_file(os.path.join(root, e["archive"])):
+                        if from_dump:
+                            bind, put_at, top = f"{source}:/restore/v", "/restore", "v"
+                        elif _single_file(os.path.join(root, e["archive"])):
                             bind, put_at, top = f"{os.path.dirname(source)}:/restore/p", "/restore/p", os.path.basename(source)
                         else:
                             bind, put_at, top = f"{source}:/restore/v", "/restore", "v"
+                    where = f"volume {target}" if e["type"] == "volume" else e["source"]
+                    if from_dump:
+                        # Must really be empty: the image would start on old files and ignore the setup
+                        helper = d.create_helper([bind], ["sh", "-c", "find /restore/v -mindepth 1 -delete" if replace_existing
+                                                          else '[ -z "$(ls -A /restore/v)" ]'])
+                        try:
+                            if d.run_helper(helper) != 0:
+                                raise RuntimeError(f"{where} already holds files — tick 'replace existing data' to overwrite them")
+                        finally:
+                            d.remove(helper)
+                        run.log(f"  {where} left empty: {e['container']} is loaded from its dump")
+                        continue
                     retargeted = os.path.join(tmp_dir, "upload.tar")
                     _retarget(os.path.join(root, e["archive"]), retargeted, top)
                     clear = ["sh", "-c", "find /restore/v -mindepth 1 -delete"] if replace_existing and top == "v" else None
@@ -911,7 +1002,10 @@ def run_kit_restore(kit_id: int, filename: str, connection: str, endpoint_id: in
                         d.remove(helper)
                         os.remove(retargeted)
                     run.log(f"  Restored {e['container']}:{e['destination']} → "
-                            f"{('volume ' + volume_names[e['name']]) if e['type'] == 'volume' else e['source']}")
+                            f"{where}")
+                    if deploy and e["type"] == "bind" and _PORTAINER_DIR.match(e["source"]) \
+                            and not _empty(os.path.join(root, e["archive"])):
+                        moved.add(e["source"])
 
             if deploy:
                 compose = open(os.path.join(root, "stack", "docker-compose.yml")).read()
@@ -925,10 +1019,12 @@ def run_kit_restore(kit_id: int, filename: str, connection: str, endpoint_id: in
                 run.log(f"Deploying stack {project} ({len(env)} variables)…")
                 d.create_stack(project, compose, env)
                 run.log(f"  Deployed {project}")
+                if moved:
+                    run.log(f"  {', '.join(sorted(moved))}: from relative paths in the compose file, and Portainer gives each "
+                            "stack its own folder. Move these files into the new stack's folder", warning=True)
 
-            if deploy and import_databases and manifest.get("databases"):
-                for db in manifest["databases"]:
-                    _import_db(d, run, root, db, project)
+            if dumped:
+                _import_databases(d, run, root, manifest["databases"], project)
 
         status = run.finish()            # restores don't change the kit's backup freshness
         _alert_result(run, "recovery kit restore", kit.name, status)
@@ -943,32 +1039,58 @@ def run_kit_restore(kit_id: int, filename: str, connection: str, endpoint_id: in
         _release("kit", kit_id)
 
 
-def _import_db(d: PortainerDocker, run: _Run, root: str, db: dict, project: str):
-    """Load a dump into the new database container once it accepts connections."""
-    candidates = d.containers(project)
-    target = next((c for c in candidates if db.get("service") and
+def _import_databases(d: PortainerDocker, run: _Run, root: str, databases: list[dict], project: str):
+    """Load the dumps with everything else in the stack stopped: a connected app blocks the import (Postgres
+    can't replace a database that's in use) and would write its own first-start data into it."""
+    containers = d.containers(project)
+    targets = [(db, _db_container(containers, db)) for db in databases]
+    db_ids = {c["Id"] for _, c in targets}
+    others = [c["Id"] for c in containers if c["Id"] not in db_ids and c.get("State") in ("running", "restarting")]
+    for cid in others:
+        d.stop(cid)
+    run.log(f"Loading {len(targets)} database dump(s) with {len(others)} other container(s) stopped…")
+    try:
+        for db, target in targets:
+            _import_db(d, run, root, db, target["Id"])
+    except Exception as e:
+        raise RuntimeError(f"{e}. The restore is NOT complete; the stack's other containers were left stopped "
+                           "so nothing runs on partial data") from e
+    failed = _start_verified(d, run, others)
+    if failed:
+        run.log(f"  Databases loaded, but not running or healthy yet: {', '.join(failed)}", warning=True)
+
+
+def _db_container(containers: list[dict], db: dict) -> dict:
+    target = next((c for c in containers if db.get("service") and
                    (c.get("Labels") or {}).get("com.docker.compose.service") == db["service"]), None) \
-        or next((c for c in candidates if (c.get("Names") or ["/"])[0].lstrip("/") == db["container"]), None)
+        or next((c for c in containers if (c.get("Names") or ["/"])[0].lstrip("/") == db["container"]), None)
     if not target:
-        run.log(f"  No container for {db['container']} in the new stack — dump not imported", warning=True)
-        return
+        raise RuntimeError(f"No container for {db['container']} in the new stack — its dump was not imported")
+    return target
+
+
+def _import_db(d: PortainerDocker, run: _Run, root: str, db: dict, target: str):
+    """Load a dump into the new database container once it accepts connections. Raises if anything is missing."""
     devnull = os.devnull
     for _ in range(40):                        # up to ~2 minutes for a first start
-        code, _ = d.exec_to_file(target["Id"], ["sh", "-c", _READY[db["type"]]], devnull)
+        code, _ = d.exec_to_file(target, ["sh", "-c", _READY[db["type"]]], devnull)
         if code == 0:
             break
         time.sleep(3)
     else:
-        run.log(f"  {db['container']} never became ready — dump not imported", warning=True)
-        return
+        raise RuntimeError(f"{db['container']} never became ready — its dump was not imported")
     staged = os.path.join(root, "dump.tar")
     with tarfile.open(staged, "w") as t:
         t.add(os.path.join(root, db["file"]), arcname="baumlab-restore.dump")
-    d.put_archive(target["Id"], "/tmp", staged)
+    d.put_archive(target, "/tmp", staged)
     os.remove(staged)
-    code, err = d.exec_to_file(target["Id"], ["sh", "-c", f'F=/tmp/baumlab-restore.dump; {_IMPORT[db["type"]]}; '
-                                                          'S=$?; rm -f "$F"; exit $S'], devnull)
-    if code != 0:
-        run.log(f"  Import into {db['container']} exited {code}: {err[:300]}", warning=True)
-    else:
-        run.log(f"  Imported the {db['type']} dump into {db['container']}")
+    output = os.path.join(root, "import.out")
+    code, err = d.exec_to_file(target, ["sh", "-c", f'F=/tmp/baumlab-restore.dump; {_IMPORT[db["type"]]}; '
+                                                    'S=$?; rm -f "$F"; exit $S'], output)
+    with open(output, errors="replace") as fh:
+        fh.seek(max(0, os.path.getsize(output) - 4096))
+        out = fh.read()
+    why = import_problem(db["type"], code, out, err)
+    if why:
+        raise RuntimeError(f"Import into {db['container']} failed: {why}")
+    run.log(f"  Imported the {db['type']} dump into {db['container']}")
