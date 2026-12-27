@@ -8,7 +8,7 @@ const MASK = '••••••••'
 
 const blank = {
   name: '', host_id: '', profiles: [], paths: [], excludes: [], use_sudo: true, pre_command: '', post_command: '',
-  system_info: true, destination_id: '', schedule_cron: '15 3 * * *', retention_days: 30, enabled: true, service_ids: [],
+  system_info: true, encrypt: true, destination_id: '', schedule_cron: '15 3 * * *', retention_days: 30, enabled: true, service_ids: [],
 }
 const lines = text => text.split('\n').map(s => s.trim()).filter(Boolean)
 
@@ -57,12 +57,34 @@ function resolvedPaths(form, profiles, extra) {
   return [...new Set([...out, ...extra])].filter(x => !x.includes('{{'))
 }
 
-function MachineForm({ api, initial, hosts, profiles, destinations, services, onSaved, onCancel, notify }) {
+/** "Find it for me": what a look at the machine turned up, each with a button that fills the form in. */
+function Found({ result, onUse }) {
+  const box = { fontSize: 12, border: '1px solid var(--border)', borderRadius: 6, padding: 8, marginBottom: 10 }
+  if (result.error) return <div style={{ color: 'var(--red)', fontSize: 12, marginBottom: 10 }}>{result.error}</div>
+  return (
+    <div style={box}>
+      {result.found.map((f, i) => (
+        <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 6 }}>
+          <div style={{ flex: 1 }}><strong>{f.title}</strong><div style={{ color: 'var(--text-muted)' }}>{f.detail}</div></div>
+          <button type="button" style={{ padding: '2px 10px', fontSize: 12 }} onClick={() => onUse(f)}>Use this</button>
+        </div>
+      ))}
+      {result.found.length === 0 && <div style={{ marginBottom: 6 }}>No nginx found on {result.host}. Check that this is the machine the proxy really runs on.</div>}
+      {result.notes.map((n, i) => <div key={i} style={{ color: 'var(--text-muted)' }}>{n}</div>)}
+      <div style={{ color: 'var(--text-muted)', marginTop: 4 }}>
+        {result.host}{result.listening && <> · web ports: {result.listening.join(', ') || 'nothing is listening on 80, 81 or 443'}</>}
+      </div>
+    </div>
+  )
+}
+
+function MachineForm({ api, initial, hosts, profiles, destinations, services, passphraseSet, onSaved, onCancel, notify }) {
   const [form, setForm] = useState({ ...blank, destination_id: destinations[0]?.id ?? '', host_id: hosts[0]?.id ?? '', ...initial,
     profiles: (initial?.profiles || []).map(e => ({ profile_id: e.profile_id, vars: { ...e.vars } })) })
   const [pathsText, setPathsText] = useState((initial?.paths || []).join('\n'))
   const [excludesText, setExcludesText] = useState((initial?.excludes || []).join('\n'))
   const [check, setCheck] = useState(null)     // result | {error} | 'running'
+  const [finding, setFinding] = useState(null) // result | {error} | 'running'
   const [saving, setSaving] = useState(false)
   const editing = initial?.id != null
   const set = patch => setForm(f => ({ ...f, ...patch }))
@@ -83,6 +105,30 @@ function MachineForm({ api, initial, hosts, profiles, destinations, services, on
   }
   const setEntry = (i, vars) => { set({ profiles: form.profiles.map((e, j) => (j === i ? { ...e, vars } : e)) }); setCheck(null) }
   const allPaths = resolvedPaths(form, profiles, lines(pathsText))
+
+  async function runFind() {
+    setFinding('running')
+    try {
+      setFinding(await apiJson(api, `${SSH_API}/detect`, {
+        method: 'POST', body: JSON.stringify({ host_id: Number(form.host_id), use_sudo: form.use_sudo }),
+      }))
+    } catch (e) { setFinding({ error: e.message }) }
+  }
+
+  function useFound(f) {
+    const p = f.profile_key && profiles.find(x => x.builtin && x.key === f.profile_key)
+    const patch = { name: form.name || `${host?.name ?? ''} proxy`.trim() }
+    if (p) {
+      const entry = { profile_id: p.id, vars: { ...Object.fromEntries(p.variables.map(v => [v.name, v.secret ? '' : v.default])), ...f.vars } }
+      patch.profiles = [...form.profiles.filter(e => e.profile_id !== p.id), entry]
+    }
+    if (f.pre_command) patch.pre_command = f.pre_command
+    if (f.post_command) patch.post_command = f.post_command
+    set(patch)
+    setPathsText([...new Set([...lines(pathsText), ...f.paths])].join('\n'))
+    setFinding(null)
+    setCheck(null)
+  }
 
   async function runCheck() {
     setCheck('running')
@@ -131,10 +177,17 @@ function MachineForm({ api, initial, hosts, profiles, destinations, services, on
         <div>
           <Field label="Name"><input required maxLength={80} value={form.name} onChange={e => set({ name: e.target.value })} placeholder="proxy nginx" /></Field>
           <Field label="Machine" hint="an SSH host from the Terminal page">
-            <select required value={form.host_id} onChange={e => { set({ host_id: e.target.value }); setCheck(null) }}>
+            <select required value={form.host_id} onChange={e => { set({ host_id: e.target.value }); setCheck(null); setFinding(null) }}>
               {hosts.map(h => <option key={h.id} value={h.id}>{h.name} — {h.username}@{h.address}{h.has_login ? '' : ' (no login saved!)'}</option>)}
             </select>
           </Field>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
+            <button type="button" className="secondary" disabled={finding === 'running' || !form.host_id} onClick={runFind} style={{ whiteSpace: 'nowrap' }}>
+              {finding === 'running' ? 'Looking…' : 'Find my proxy'}
+            </button>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Looks on the machine for nginx or Nginx Proxy Manager and fills in what to back up. Changes nothing there.</span>
+          </div>
+          {finding && finding !== 'running' && <Found result={finding} onUse={useFound} />}
           <Field label="What runs on it" hint="service profiles: paths, database dumps, stop/start">
             <div>
               {form.profiles.map((e, i) => (
@@ -231,6 +284,15 @@ function MachineForm({ api, initial, hosts, profiles, destinations, services, on
           <Field label="Keep archives for (days)" hint="0 = forever">
             <input type="number" min={0} value={form.retention_days} style={{ width: 100 }} onChange={e => set({ retention_days: e.target.value })} />
           </Field>
+          <label style={{ display: 'flex', gap: 6, fontSize: 13, alignItems: 'flex-start', marginBottom: 12 }}>
+            <input type="checkbox" checked={form.encrypt} onChange={e => set({ encrypt: e.target.checked })} />
+            <span>Encrypt with the recovery passphrase
+              <div style={{ fontSize: 11, color: form.encrypt && passphraseSet ? 'var(--text-muted)' : 'var(--red)' }}>
+                {!form.encrypt ? 'Anyone who can open the destination can read the files, including private keys and passwords.'
+                  : passphraseSet === false ? 'No recovery passphrase is set yet: set one under Recovery kits first.'
+                  : 'Sealed before it leaves BaumLab. Without the passphrase the backup can\'t be opened.'}
+              </div></span>
+          </label>
           <label style={{ display: 'flex', gap: 6, fontSize: 13, alignItems: 'center', marginBottom: 12 }}>
             <input type="checkbox" checked={form.enabled} onChange={e => set({ enabled: e.target.checked })} /> Enabled (runs on schedule)
           </label>
@@ -247,13 +309,17 @@ function MachineForm({ api, initial, hosts, profiles, destinations, services, on
   )
 }
 
-function RestoreMachine({ api, backup, onClose, notify }) {
+function RestoreMachine({ api, backup, hosts, onClose, notify }) {
   const [archives, setArchives] = useState(null)
   const [error, setError] = useState('')
   const [chosen, setChosen] = useState('')
   const [target, setTarget] = useState('folder')
   const [folder, setFolder] = useState('/tmp/baumlab-restore')
   const [runCommands, setRunCommands] = useState(true)
+  const [hostId, setHostId] = useState(backup.host_id)
+  const [passphrase, setPassphrase] = useState('')
+  const host = hosts.find(h => h.id === Number(hostId)) ?? backup.host
+  const elsewhere = Number(hostId) !== backup.host_id
 
   useEffect(() => {
     apiJson(api, `${SSH_API}/${backup.id}/archives`)
@@ -263,10 +329,10 @@ function RestoreMachine({ api, backup, onClose, notify }) {
 
   async function restore() {
     const where = target === 'original' ? 'their original locations (existing files are OVERWRITTEN)' : folder
-    if (!confirm(`Restore ${backup.name} from ${chosen} onto ${backup.host?.address}?\n\nFiles go to ${where}.`)) return
+    if (!confirm(`Restore ${backup.name} from ${chosen} onto ${host?.name} (${host?.address})?\n\nFiles go to ${where}.`)) return
     try {
       const r = await apiJson(api, `${SSH_API}/${backup.id}/restore`, {
-        method: 'POST', body: JSON.stringify({ filename: chosen, target, folder, run_commands: runCommands }),
+        method: 'POST', body: JSON.stringify({ filename: chosen, target, folder, run_commands: runCommands, host_id: Number(hostId), passphrase: passphrase || null }),
       })
       notify({ ok: true, text: `Restore of ${backup.name} into ${r.target} started — follow it in History` })
       onClose()
@@ -294,22 +360,38 @@ function RestoreMachine({ api, backup, onClose, notify }) {
             </tbody>
           </table>
         </div>
+        <Field label="Restore onto" hint="an SSH host from the Terminal page">
+          <select value={hostId} onChange={e => setHostId(e.target.value)}>
+            {!hosts.some(h => h.id === backup.host_id) && <option value={backup.host_id}>(the original machine's SSH host was deleted)</option>}
+            {hosts.map(h => <option key={h.id} value={h.id}>{h.name} — {h.address}{h.id === backup.host_id ? ' (the machine it was made from)' : ''}</option>)}
+          </select>
+        </Field>
+        {elsewhere && (
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', margin: '-4px 0 10px' }}>
+            Install the same software on {host?.name} first, in the same way. Then restore to the original places: the files go in and the service is restarted.
+          </div>
+        )}
+        {chosen.endsWith('.enc') && (
+          <Field label="Passphrase" hint="only if this backup was made with an older recovery passphrase">
+            <input type="password" autoComplete="new-password" value={passphrase} onChange={e => setPassphrase(e.target.value)} />
+          </Field>
+        )}
         <label style={{ display: 'flex', gap: 6, fontSize: 13, marginBottom: 6, alignItems: 'center' }}>
           <input type="radio" checked={target === 'folder'} onChange={() => setTarget('folder')} />
-          Into a folder on {backup.host?.address}, to compare or copy from:
+          Into a folder on {host?.address}, to compare or copy from:
           <input value={folder} onChange={e => setFolder(e.target.value)} disabled={target !== 'folder'} style={{ fontFamily: 'monospace', fontSize: 12, flex: 1 }} />
         </label>
         <label style={{ display: 'flex', gap: 6, fontSize: 13, marginBottom: 6 }}>
           <input type="radio" checked={target === 'original'} onChange={() => setTarget('original')} />
           <span>Back where they came from <span style={{ color: 'var(--red)' }}>(overwrites the current files)</span></span>
         </label>
-        {target === 'original' && (backup.pre_command || backup.post_command) && (
+        {target === 'original' && (
           <label style={{ display: 'flex', gap: 6, fontSize: 13, marginBottom: 6, marginLeft: 22 }}>
-            <input type="checkbox" checked={runCommands} onChange={e => setRunCommands(e.target.checked)} /> Run the before / after commands around the restore
+            <input type="checkbox" checked={runCommands} onChange={e => setRunCommands(e.target.checked)} /> Run the restart commands that go with it (recommended)
           </label>
         )}
         <div style={{ fontSize: 11, color: 'var(--text-muted)', margin: '8px 0 12px' }}>
-          Only the backed-up files are restored. System info in the archive is for reference. Reload the service afterwards (e.g. <code>nginx -t && systemctl reload nginx</code>).
+          Only the backed-up files are restored. System info in the archive is for reference.
         </div>
         <button onClick={restore} disabled={!chosen} style={target === 'original' ? { background: 'var(--red)' } : undefined}>Restore</button>
       </>}
@@ -321,6 +403,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
   const [backups, setBackups] = useState([])
   const [hosts, setHosts] = useState([])
   const [profiles, setProfiles] = useState([])
+  const [passphraseSet, setPassphraseSet] = useState(null)
   const [view, setView] = useState('backups')     // backups | profiles
   const [editing, setEditing] = useState(null)
   const [restoring, setRestoring] = useState(null)
@@ -332,6 +415,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
     load()
     apiJson(api, `${SSH_API}/hosts`).then(setHosts).catch(() => {})
     apiJson(api, PROFILES_API).then(setProfiles).catch(() => {})
+    apiJson(api, `${API}/passphrase`).then(s => setPassphraseSet(s.set)).catch(() => {})
     const t = setInterval(load, 15000)
     return () => clearInterval(t)
   }, [])
@@ -368,7 +452,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
     <div>
       {viewSwitch}
       {editing ? (
-        <MachineForm api={api} initial={editing} hosts={hosts} profiles={profiles} destinations={destinations} services={services} notify={notify}
+        <MachineForm api={api} initial={editing} hosts={hosts} profiles={profiles} destinations={destinations} services={services} notify={notify} passphraseSet={passphraseSet}
           onCancel={() => setEditing(null)}
           onSaved={b => { setEditing(null); notify({ ok: true, text: `Saved ${b.name}` }); load() }} />
       ) : (
@@ -399,7 +483,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
                   {b.paths.length > 0 && <span>{b.profiles.length ? '+ ' : ''}<code>{b.paths[0]}</code>{b.paths.length > 1 && <span style={{ color: 'var(--text-muted)' }}> +{b.paths.length - 1}</span>}</span>}
                   {(b.pre_command || b.post_command) && <span className="badge badge-gray" style={{ marginLeft: 6 }} title={[b.pre_command, b.post_command].filter(Boolean).join(' / ')}>commands</span>}
                 </td>
-                <td>{destName(b.destination_id)}</td>
+                <td>{destName(b.destination_id)}{!b.encrypt && <span className="badge badge-gray" style={{ marginLeft: 6 }} title="Anyone who can open the destination can read these files. Edit the backup to encrypt it.">not encrypted</span>}</td>
                 <td style={{ fontFamily: 'monospace', fontSize: 12 }}>{b.schedule_cron || 'manual'}</td>
                 <td style={{ fontSize: 12 }} title={fullDate(b.last_success_at)}>{ago(b.last_success_at)}</td>
                 <td style={{ fontSize: 12 }}>{b.enabled && b.schedule_cron ? ago(b.next_run) : '—'}</td>
@@ -417,7 +501,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
           </tbody>
         </table>
       )}
-      {restoring && <RestoreMachine api={api} backup={restoring} notify={notify} onClose={() => { setRestoring(null); load() }} />}
+      {restoring && <RestoreMachine api={api} backup={restoring} hosts={hosts} notify={notify} onClose={() => { setRestoring(null); load() }} />}
     </div>
   )
 }

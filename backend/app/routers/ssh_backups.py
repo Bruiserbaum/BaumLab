@@ -13,13 +13,13 @@ from ..models.backup import BackupDestination, SshBackup, SshBackupProfile
 from ..models.terminal import SshHost
 from ..models.user import User
 from ..services import backup_docker as dk
-from ..services import backup_engine, backup_schedule, ssh_backup, ssh_profiles
+from ..services import backup_engine, backup_schedule, recovery_crypto, ssh_backup, ssh_detect, ssh_profiles
 from ..services import backup_storage as st
 from ..services.auth import require_admin
 
 router = APIRouter(prefix="/api/backups/ssh", tags=["backups"], dependencies=[Depends(require_admin)])
 
-_ARCHIVE = re.compile(r"^[^/\\]+\.tar\.gz$")
+_ARCHIVE = re.compile(r"^[^/\\]+\.tar\.gz(\.enc)?$")
 KIND = ssh_backup.KIND
 
 
@@ -50,6 +50,7 @@ class SshBackupIn(BaseModel):
     pre_command: Optional[str] = PField(default=None, max_length=2000)
     post_command: Optional[str] = PField(default=None, max_length=2000)
     system_info: bool = True
+    encrypt: bool = True
     destination_id: int
     schedule_cron: Optional[str] = "15 3 * * *"
     retention_days: int = PField(default=30, ge=0, le=3650)
@@ -63,11 +64,18 @@ class CheckIn(BaseModel):
     use_sudo: bool = True
 
 
+class DetectIn(BaseModel):
+    host_id: int
+    use_sudo: bool = True
+
+
 class RestoreIn(BaseModel):
     filename: str
     target: Literal["folder", "original"] = "folder"
     folder: Optional[str] = None
     run_commands: bool = True
+    host_id: Optional[int] = None             # another machine to restore onto; default: the one backed up
+    passphrase: Optional[str] = None          # only if the archive was encrypted with an older recovery passphrase
 
 
 def _get(session: Session, model, item_id: int, what: str):
@@ -85,7 +93,7 @@ def _dict(b: SshBackup, session: Session) -> dict:
         "profiles": ssh_profiles.masked_entries(session, b.profiles),
         "paths": json.loads(b.paths or "[]"), "excludes": json.loads(b.excludes or "[]"),
         "use_sudo": b.use_sudo, "pre_command": b.pre_command, "post_command": b.post_command,
-        "system_info": b.system_info, "destination_id": b.destination_id, "schedule_cron": b.schedule_cron,
+        "system_info": b.system_info, "encrypt": b.encrypt, "destination_id": b.destination_id, "schedule_cron": b.schedule_cron,
         "retention_days": b.retention_days, "enabled": b.enabled, "service_ids": json.loads(b.service_ids or "[]"),
         "last_run_at": b.last_run_at, "last_run_status": b.last_run_status, "last_success_at": b.last_success_at,
         "freshness": backup_schedule.freshness(b.enabled, b.schedule_cron, b.last_run_status, b.last_success_at),
@@ -115,7 +123,9 @@ def _apply(b: SshBackup, data: SshBackupIn, session: Session):
     b.name, b.host_id, b.paths = data.name.strip(), data.host_id, json.dumps(paths)
     b.profiles = json.dumps(entries)
     b.excludes = json.dumps([x.strip() for x in data.excludes if x.strip()])
-    b.use_sudo, b.system_info = data.use_sudo, data.system_info
+    if data.encrypt and not recovery_crypto.status()["set"]:
+        raise HTTPException(status_code=422, detail="Set a recovery passphrase first (Recovery kits tab), or turn off encryption")
+    b.use_sudo, b.system_info, b.encrypt = data.use_sudo, data.system_info, data.encrypt
     b.pre_command = (data.pre_command or "").strip() or None
     b.post_command = (data.post_command or "").strip() or None
     b.destination_id, b.schedule_cron, b.retention_days = data.destination_id, cron, data.retention_days
@@ -143,6 +153,18 @@ async def check(data: CheckIn, user: User = Depends(require_admin), session: Ses
         raise HTTPException(status_code=422, detail=str(e))
     except ssh_backup.SshBackupError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/detect")
+async def detect(data: DetectIn, user: User = Depends(require_admin), session: Session = Depends(get_session)):
+    """Look on the machine for a reverse proxy and suggest what to back up. Read-only."""
+    _get(session, SshHost, data.host_id, "SSH host")
+    try:
+        return await ssh_detect.detect(data.host_id, data.use_sudo, f"{user.username} (backup check)")
+    except ssh_backup.SshBackupError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="The machine took too long to answer")
 
 
 @router.get("")
@@ -197,7 +219,7 @@ def archives(backup_id: int, session: Session = Depends(get_session)):
     b = _get(session, SshBackup, backup_id, "Machine backup")
     dest = _get(session, BackupDestination, b.destination_id, "Destination")
     prefix = dk.safe_name(b.name) + "_"
-    stamp = re.compile(r"^\d{8}_\d{6}\.tar\.gz$")
+    stamp = re.compile(r"^\d{8}_\d{6}\.tar\.gz(\.enc)?$")
     try:
         items = st.list_archives(dest)
     except RuntimeError as e:
@@ -212,6 +234,8 @@ def restore(backup_id: int, data: RestoreIn, session: Session = Depends(get_sess
         raise HTTPException(status_code=422, detail="Invalid archive name")
     if backup_engine.is_running(KIND, backup_id):
         raise HTTPException(status_code=409, detail="This backup is busy")
+    if data.host_id:
+        _get(session, SshHost, data.host_id, "SSH host")
     if data.target == "original":
         target = "/"
     else:
@@ -219,7 +243,7 @@ def restore(backup_id: int, data: RestoreIn, session: Session = Depends(get_sess
         if not target.startswith("/") or target == "/":
             raise HTTPException(status_code=422, detail="Restore folder must be an absolute path other than /")
     backup_schedule.run_now(ssh_backup.run_ssh_restore, backup_id, data.filename, target,
-                            data.run_commands and data.target == "original")
+                            data.run_commands and data.target == "original", data.host_id, data.passphrase)
     return {"status": "started", "target": target}
 
 

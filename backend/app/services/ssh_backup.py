@@ -6,8 +6,12 @@ host's connection, so nothing has to be installed there beyond tar and a shell. 
 files are read with sudo: passwordless (`sudo -n`) if allowed, otherwise with the SSH
 login's password when the host signs in with one.
 
-Archive layout:  <name>_<ts>/manifest.json, files.tar.gz (paths relative to /), system/*.txt
-Restore:         files.tar.gz is copied over with SFTP and unpacked into / or into a folder.
+Archive layout:  <name>_<ts>/RESTORE.md, manifest.json, files.tar.gz (paths relative to /), dumps/*, system/*.txt
+Restore:         files.tar.gz is copied over with SFTP and unpacked into / or into a folder, on the same
+                 machine or on another one that replaces it.
+
+With "encrypt" on, the archive is sealed with the recovery passphrase before it leaves BaumLab, in the same
+format as recovery kits (<name>_<ts>.tar.gz.enc): these files are often private keys and passwords.
 
 Runs in the backup scheduler's worker threads, like the other backups; each run gets its own
 event loop for asyncssh.
@@ -31,8 +35,10 @@ from ..models.terminal import SshHost
 from ..models.vault import VaultEntry
 from . import backup_docker as dk
 from . import backup_storage as st
+from . import recovery_crypto as rc
 from . import ssh, ssh_profiles, vault
-from .backup_engine import _Run, _alert_result, _claim, _extract, _record_result, _release, _stamp
+from .backup_engine import _Run, _alert_result, _claim, _record_result, _release, _stamp
+from .recovery_kits import _open_kit, _verified_upload, tar_problem
 
 KIND = "ssh"
 COMMAND_TIMEOUT = 900          # pre / post commands
@@ -47,6 +53,10 @@ SYSTEM_INFO = {
     "network.txt": "ip -br addr 2>/dev/null || ifconfig 2>/dev/null; echo; ip route 2>/dev/null",
     "listening.txt": "ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null",
     "disks.txt": "df -h 2>/dev/null; echo; lsblk 2>/dev/null; echo; cat /etc/fstab 2>/dev/null",
+    # What a rebuilt proxy has to match: versions, and the certbot DNS plugins wildcard certificates renew with
+    "proxy.txt": "for n in nginx /usr/local/openresty/nginx/sbin/nginx; do command -v $n >/dev/null 2>&1 && $n -v 2>&1; done; "
+                 "[ -f /app/package.json ] && echo \"Nginx Proxy Manager $(sed -n 's/.*\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /app/package.json | head -1)\"; "
+                 "for p in /opt/certbot/bin/pip pip3; do command -v $p >/dev/null 2>&1 && $p list 2>/dev/null | grep -i certbot && break; done",
     "docker.txt": "docker ps -a --format '{{.Names}}\\t{{.Image}}\\t{{.Status}}' 2>/dev/null",
 }
 
@@ -86,7 +96,7 @@ class _Machine:
         if not wanted:
             return
         r = await self.conn.run("id -u", check=False)
-        if (r.stdout or "").strip() == "0":
+        if (r.stdout or "").strip().splitlines()[-1:] == ["0"]:     # last line: a .bashrc may print a banner first
             return                       # already root
         r = await self.conn.run("sudo -n true", check=False)
         if r.exit_status == 0:
@@ -144,7 +154,7 @@ async def check_paths(host_id: int, paths: list[str], use_sudo: bool, actor: str
         out = []
         for p in paths:
             q = shlex.quote(p)
-            r = await m.run(f"if [ -e {q} ]; then du -sk {q} 2>/dev/null | cut -f1; else echo MISSING; fi", timeout=120)
+            r = await m.run(f"if [ -e {q} ]; then du -skH {q} 2>/dev/null | cut -f1; else echo MISSING; fi", timeout=120)
             text = (r.stdout or "").strip()
             if text == "MISSING":
                 out.append({"path": p, "exists": False, "size": None})
@@ -219,12 +229,17 @@ async def _backup(job: SshBackup, plan: dict, tmp_dir: str, run: _Run) -> dict:
             {"nopasswd": " (sudo)", "password": " (sudo with the login password)"}.get(m.sudo_mode, ""))
     pre_started = False
     try:
-        # Which paths exist?
+        # Which paths exist? tar stores a symlink as a link, so what it points to is added as well
         present = []
         for p in plan["paths"]:
-            r = await m.run(f"test -e {shlex.quote(p)}", timeout=60)
+            q = shlex.quote(p)
+            r = await m.run(f"test -e {q} && if [ -L {q} ]; then readlink -f {q}; fi", timeout=60)
             if r.exit_status == 0:
                 present.append(p)
+                real = (r.stdout or "").strip()
+                if real.startswith("/") and real != "/" and real not in plan["paths"] and real not in present:
+                    run.log(f"{p} is a link to {real}, so that is copied too")
+                    present.append(real)
             else:
                 run.log(f"{p} doesn't exist on {m.host.address} — skipped", warning=True)
 
@@ -303,12 +318,36 @@ async def _backup(job: SshBackup, plan: dict, tmp_dir: str, run: _Run) -> dict:
         m.conn.close()
 
 
+def _restore_guide(job: SshBackup, facts: dict, plan: dict) -> str:
+    """RESTORE.md: putting the files back by hand, for when BaumLab isn't there to do it."""
+    paths = "\n".join(f"- `{p}`" for p in facts["present"]) or "- (none)"
+    text = f"""# {job.name}
+
+Backed up from {facts['host_name']} ({facts['address']}). BaumLab restores this from Backups → Machines →
+Restore, onto the same machine or another one. By hand:
+
+1. Install the same software on the new machine first. `system/` lists the old one's versions, packages,
+   services and network settings.
+2. Copy `files.tar.gz` over and unpack it as root. This overwrites existing files:
+
+       tar -xzpf files.tar.gz -C /
+
+"""
+    step = 3
+    for d in facts["dumps"]:
+        text += f"{step}. `{d['file']}` is a database copy" + (f". To load it: {d['restore_hint']}" if d["restore_hint"] else "") + "\n"
+        step += 1
+    if plan["after_restore"]:
+        text += f"{step}. Run:\n\n" + "\n".join("       " + line for c in plan["after_restore"] for line in c["display"].splitlines()) + "\n"
+    return text + f"\nPaths in `files.tar.gz`:\n\n{paths}\n\nThese files can hold private keys and passwords. Delete the copy when you're done.\n"
+
+
 def run_ssh_backup(backup_id: int):
     if not _claim(KIND, backup_id):
         print(f"SSH backup {backup_id} is already running — skipped")
         return
     run: Optional[_Run] = None
-    tmp_dir = archive = None
+    work_dir = None
     name = None
     try:
         with Session(engine) as s:
@@ -321,12 +360,17 @@ def run_ssh_backup(backup_id: int):
         run = _Run(KIND, job.id, job.name, "backup")
         if not dest:
             raise RuntimeError("Destination no longer exists")
+        passphrase = rc.passphrase() if job.encrypt else None
+        if job.encrypt and not passphrase:
+            raise RuntimeError("This backup is encrypted, but no recovery passphrase is set (Backups → Recovery kits)")
         plan = ssh_profiles.plan(job)
         if plan["profiles"]:
             run.log("Profiles: " + ", ".join(p["name"] for p in plan["profiles"]))
         safe = dk.safe_name(job.name)
         stamp = _stamp()
-        tmp_dir = os.path.join(dk.BACKUP_TMP_DIR, f"{safe}_{stamp}")
+        work_dir = os.path.join(dk.BACKUP_TMP_DIR, f"{safe}_{stamp}_work")
+        os.makedirs(work_dir, mode=0o700)        # the scratch folder is on the host, and these can be private keys
+        tmp_dir = os.path.join(work_dir, f"{safe}_{stamp}")
         os.makedirs(tmp_dir)
         run.log(f"Backing up {job.name} to {dest.name} ({dest.type})")
 
@@ -344,14 +388,34 @@ def run_ssh_backup(backup_id: int):
                        "after_restore": [c["display"] for c in plan["after_restore"]],
                        "system_info": facts["system_info"]}, fh, indent=2)
 
-        archive = os.path.join(dk.BACKUP_TMP_DIR, f"{safe}_{stamp}.tar.gz")
+        with open(os.path.join(tmp_dir, "RESTORE.md"), "w") as fh:
+            fh.write(_restore_guide(job, facts, plan))
+
+        archive = os.path.join(work_dir, f"{safe}_{stamp}.tar.gz")
         with tarfile.open(archive, "w:gz") as tar:
             tar.add(tmp_dir, arcname=os.path.basename(tmp_dir))
+        inner = os.path.join(tmp_dir, "files.tar.gz")
+        why = tar_problem(archive) or (tar_problem(inner) if os.path.exists(inner) else None)
+        if why:
+            raise RuntimeError(f"The archive is damaged: {why}")
+        shutil.rmtree(tmp_dir)
+        if passphrase:
+            sealed = archive + ".enc"
+            rc.seal_file(archive, sealed, passphrase)
+            rc.unseal_file(sealed, os.devnull, passphrase)     # prove it opens before relying on it
+            os.remove(archive)
+            archive = sealed
+            run.log("Encrypted with the recovery passphrase, and opened again to check")
         size = os.path.getsize(archive)
         run.log(f"Uploading {size:,} bytes…")
-        ok, msg = st.upload(dest, archive)
-        if not ok:
-            raise RuntimeError(f"Upload failed: {msg}")
+        _verified_upload(run, dest, archive, "")
+        if passphrase:
+            opener = os.path.join(work_dir, rc.OPEN_KIT_NAME)
+            with open(opener, "w") as fh:
+                fh.write(rc.OPEN_KIT_SCRIPT)
+            ok, msg = st.upload(dest, opener)
+            if not ok:
+                run.log(f"Couldn't store {rc.OPEN_KIT_NAME} next to the backup: {msg}", warning=True)
         if job.retention_days > 0:
             err = st.apply_retention(dest, "", job.retention_days, [safe, job.name])
             run.log(f"Retention ({job.retention_days} days): " + ("applied" if not err else f"failed — {err}"), warning=bool(err))
@@ -365,10 +429,8 @@ def run_ssh_backup(backup_id: int):
             _alert_result(run, "machine", name or str(backup_id), "failed", str(e))
         print(f"SSH backup {backup_id} failed: {e}")
     finally:
-        if tmp_dir:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        if archive and os.path.exists(archive):
-            os.remove(archive)
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
         _release(KIND, backup_id)
 
 
@@ -378,15 +440,17 @@ def default_restore_dir() -> str:
     return f"/tmp/baumlab-restore-{_stamp()}"
 
 
-async def _restore(job: SshBackup, plan: dict, root: str, manifest: dict, target: str, run_commands: bool, run: _Run):
+async def _restore(job: SshBackup, plan: dict, root: str, manifest: dict, target: str, run_commands: bool, run: _Run,
+                   host_id: int):
     """Put files.tar.gz back (into / or a folder) and copy the dumps to a private folder on the machine.
 
     Restoring over the originals with commands on: before-commands → unpack → after-commands →
-    each profile's after-restore command (e.g. reload nginx)."""
+    each profile's after-restore command (e.g. reload nginx). On a different machine there's nothing to stop yet,
+    so only the after-restore commands run."""
     files = os.path.join(root, "files.tar.gz")
     dumps = [d for d in manifest.get("dumps") or [] if os.path.exists(os.path.join(root, d["file"]))]
     stamp = _stamp()
-    m = await _open(job.host_id, f"restore:{job.name}", job.use_sudo)
+    m = await _open(host_id, f"restore:{job.name}", job.use_sudo)
     run.log(f"Connected to {m.host.username}@{m.host.address}")
     upload_dir = f"/tmp/.baumlab-restore-{stamp}"
     started = False
@@ -444,8 +508,10 @@ async def _restore(job: SshBackup, plan: dict, root: str, manifest: dict, target
         m.conn.close()
 
 
-def run_ssh_restore(backup_id: int, filename: str, target: str, run_commands: bool):
-    """target: "/" puts every file back where it came from; any other absolute folder is a side-by-side copy."""
+def run_ssh_restore(backup_id: int, filename: str, target: str, run_commands: bool,
+                    host_id: Optional[int] = None, passphrase: Optional[str] = None):
+    """target: "/" puts every file back where it came from; any other absolute folder is a side-by-side copy.
+    host_id: another machine to restore onto. passphrase: only for an archive sealed with an older one."""
     if not _claim(KIND, backup_id):
         print(f"SSH backup {backup_id} is busy — restore skipped")
         return
@@ -462,13 +528,13 @@ def run_ssh_restore(backup_id: int, filename: str, target: str, run_commands: bo
         if not dest:
             raise RuntimeError("Destination no longer exists")
         tmp_dir = os.path.join(dk.BACKUP_TMP_DIR, f"restore_{dk.safe_name(job.name)}_{_stamp()}")
-        os.makedirs(tmp_dir)
+        os.makedirs(tmp_dir, mode=0o700)
         local = os.path.join(tmp_dir, filename)
         run.log(f"Downloading {filename} from {dest.name}…")
         ok, msg = st.download(dest, filename, local)
         if not ok:
             raise RuntimeError(f"Download failed: {msg}")
-        root = _extract(local, os.path.join(tmp_dir, "x"))
+        root = _open_kit(local, os.path.join(tmp_dir, "x"), passphrase or rc.passphrase() or "")
         try:
             with open(os.path.join(root, "manifest.json")) as fh:
                 manifest = json.load(fh)
@@ -480,7 +546,10 @@ def run_ssh_restore(backup_id: int, filename: str, target: str, run_commands: bo
         what = ", ".join(manifest.get("paths") or []) or "no files"
         run.log(f"Archive from {manifest.get('backed_up_at', '?')[:19]} — {what}" + (f" + {n_dumps} dump(s)" if n_dumps else ""))
         plan = ssh_profiles.plan(job) if run_commands else {"pre": [], "post": [], "after_restore": []}
-        asyncio.run(_restore(job, plan, root, manifest, target, run_commands, run))
+        host_id = host_id or job.host_id
+        if host_id != job.host_id:
+            plan = {**plan, "pre": [], "post": []}
+        asyncio.run(_restore(job, plan, root, manifest, target, run_commands, run, host_id))
         run.finish()
     except Exception as e:
         if run:

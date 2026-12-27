@@ -136,13 +136,15 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   - the chosen folders are archived on the machine with `tar` and streamed back, so nothing needs installing there
   - sudo reads root-owned files: passwordless if allowed, otherwise with the SSH password
   - **Service profiles** describe what runs on a machine: its paths, files to leave out, database dumps, commands to stop and start it around the copy, and what to run after a restore. A backup stacks as many as the box runs (e.g. nginx + WordPress), plus its own extra paths.
-    - Built-in profiles: nginx, Nginx Proxy Manager, WordPress (database dump using the login in `wp-config.php`), Apache, Caddy, Traefik, Let's Encrypt, Docker Compose app, MySQL/MariaDB, PostgreSQL, Pi-hole, WireGuard, all of /etc. They're kept up to date by BaumLab; duplicate one to change it.
+    - Built-in profiles: nginx, Nginx Proxy Manager (Docker Compose, or installed without Docker), WordPress (database dump using the login in `wp-config.php`), Apache, Caddy, Traefik, Let's Encrypt, Docker Compose app, MySQL/MariaDB, PostgreSQL, Pi-hole, WireGuard, all of /etc. They're kept up to date by BaumLab; duplicate one to change it.
     - Your own profiles can use `{{variables}}`, such as a site folder or a database password. Secret ones are stored encrypted and shown as `<name>` in logs. Profiles can be exported and imported as JSON files.
     - Backups link to their profiles, so improving a profile improves every backup that uses it. Order: dumps first, then before-commands, the copy, and after-commands in reverse.
-  - **Check paths** confirms each path exists and shows its size before you save
+  - **Find my proxy** looks on the machine for nginx or Nginx Proxy Manager, however it was installed, and fills in what to back up. It changes nothing there and sends back only paths and names
+  - **Check paths** confirms each path exists and shows its size before you save. A path that is a link is backed up together with what it points to
+  - **Encrypted** with the recovery passphrase before upload (on for new backups; edit older ones to turn it on), opened again to check, and stored next to `open-kit.py`, which opens it without BaumLab. Each archive has a `RESTORE.md` for restoring by hand
   - optional commands run before and after (e.g. stop / start a service)
   - optionally saves system info (OS, installed packages, enabled services, crontab, network, disks) for rebuilding the box
-  - restore goes into a side folder to compare against, or back over the originals
+  - restore goes into a side folder to compare against, or back over the originals, on the same machine or on a new one that replaces it: see [Rebuilding the reverse proxy](#rebuilding-the-reverse-proxy)
 - **Destinations**: Backblaze B2, SMB / NAS, SFTP, local folder (via rclone; credentials stay encrypted and are only handed to rclone while it runs). Passwords and keys can live in the **vault** instead: the destination links to a vault entry, the secret is read only while rclone runs, each use is audited, and an existing destination's password can be moved into the vault with one click. SFTP can use a private key stored in the vault. Backblaze B2 needs only the Key ID and Application key: the bucket is picked from a list of the buckets that key can reach, with an optional folder inside it, and Test names a rejected key, a bucket the key can't see, or a missing permission (such as deleteFiles for retention).
 - **Vault backup**: the whole vault, encrypted with the recovery passphrase, on a schedule to any destination (plus an on-demand encrypted download). Readable without BaumLab with the included `decrypt-secrets.py`; restores into BaumLab (existing entries are left alone)
 - **Restore**: pick an archive and restore volumes and/or the database. For stacks: restore volumes and view the saved `.env` to redeploy in Portainer
@@ -421,6 +423,23 @@ It asks for the passphrase, puts the data, settings and `.env` in place, switche
 **Not in the kit:** Syslog lines, the mail relay's stored messages, and OpenVAS's data. OpenVAS downloads its feeds again and BaumLab sets its password again, but its scan tasks and results are lost.
 
 Run `restore.sh` from the repository, never a copy found next to the kits: it asks for the passphrase.
+
+---
+
+## Rebuilding the reverse proxy
+
+For a proxy on its own machine (nginx, or Nginx Proxy Manager installed without Docker), backed up under Backups → Machines.
+
+1. Set up the new machine with a temporary address, and install the same proxy software the same way. The backup's `system/` folder lists the old versions.
+2. Add it as an SSH host on the Terminal page.
+3. Backups → Machines → **Restore**: choose the new machine under *Restore onto*, then *Back where they came from*. The files go in and the proxy restarts.
+4. Test it before anything points at it. This asks the new proxy for one of your sites without touching DNS:
+   ```sh
+   curl -I --resolve app.example.com:443:NEW_IP https://app.example.com
+   ```
+5. If the old proxy is gone, give the new machine its address. If this was only a test, turn the new machine off: two copies would both try to renew the certificates.
+
+While the proxy is down, open BaumLab by its own address and port.
 
 ---
 
