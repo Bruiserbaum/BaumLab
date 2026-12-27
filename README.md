@@ -409,7 +409,7 @@ It asks for the passphrase, puts the data, settings and `.env` in place, switche
 
 - is always paused, and has no Docker socket, OpenVAS, syslog or mail relay port
 - takes your BaumLab username and password; Authentik sign-in is off in it
-- holds every credential BaumLab has, and its Terminal and Docker pages reach your real machines. Use **Remove** when you're done: it deletes the copy's volumes too
+- holds every credential BaumLab has, and its Terminal, Files and Docker pages reach your real machines: a command, an upload or a stopped container there is real. Use **Remove** when you're done: it deletes the copy's volumes too
 
 **Not in the kit:** Syslog lines, the mail relay's stored messages, and OpenVAS's data. OpenVAS downloads its feeds again and BaumLab sets its password again, but its scan tasks and results are lost.
 

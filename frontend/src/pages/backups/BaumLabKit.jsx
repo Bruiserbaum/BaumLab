@@ -27,8 +27,8 @@ function TestCopyForm({ api, archive, current, onDone, onCancel, notify }) {
       <b style={{ fontSize: 13, color: 'var(--text)' }}>Deploy a test copy from {archive}</b>
       <p style={{ margin: '6px 0 10px' }}>
         A second BaumLab on another Docker host. It starts paused: no backups, alerts or syncs of its own, and
-        nothing you change in its settings reaches this one. It does hold every password BaumLab has, and its Terminal and
-        Docker buttons work on your real machines.
+        nothing you change in its settings reaches this one. It does hold every password BaumLab has, and its Terminal, Files and
+        Docker pages work on your real machines: a file uploaded or a container stopped there is real.
       </p>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <Field label="Docker host">
