@@ -594,7 +594,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
                 <td style={{ fontSize: 12 }} title={fullDate(b.last_success_at)}>{ago(b.last_success_at)}</td>
                 <td style={{ fontSize: 12 }}>{b.enabled && b.schedule_cron ? ago(b.next_run) : '—'}</td>
                 <td>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', whiteSpace: 'nowrap', minWidth: 250 }}>
                     <button className="secondary" disabled={b.running} onClick={() => runNow(b)}>▶ Run</button>
                     <button className="secondary" onClick={() => setRestoring(b)}>Restore</button>
                     <button className="secondary" disabled={b.running || !b.last_success_at} title="Download the newest archive and report what's in it" onClick={() => checkContents(b)}>Check contents</button>
