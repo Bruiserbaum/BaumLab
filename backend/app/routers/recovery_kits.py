@@ -15,7 +15,7 @@ from ..models.backup import BackupDestination, RecoveryKit
 from ..models.portainer import ContainerSnapshot
 from ..models.user import User
 from ..models.vault import VaultAudit
-from ..services import backup_engine, backup_schedule, baumlab_kit, recovery_crypto, recovery_kits, vault_backup
+from ..services import backup_engine, backup_schedule, baumlab_kit, baumlab_test_copy, recovery_crypto, recovery_kits, vault_backup
 from ..services.auth import require_admin
 from ..services.config_service import read_config
 
@@ -330,7 +330,8 @@ async def import_vault_backup(file: UploadFile = File(...), passphrase: str = Fo
 
 
 # ── BaumLab's own kit ──────────────────────────────────────────────────────────
-# Made and checked here, restored with restore.sh: by the time it's needed there is no BaumLab to click in
+# Made, checked and deployed as a test copy here. Bringing the real one back is restore.sh's job: by the time
+# that's needed there is no BaumLab to click in
 
 class BaumlabKitIn(BaseModel):
     destination_id: Optional[int] = None
@@ -341,23 +342,28 @@ class BaumlabKitIn(BaseModel):
 
 def _baumlab_kit_status() -> dict:
     t, check = baumlab_kit.target(), baumlab_kit.last_verify()
+    copy_run = max((r for r in (vault_backup.last_runs("baumlab", kind)[0] for kind in ("restore", "remove")) if r),
+                   key=lambda r: r.id, default=None)
     return {**baumlab_kit.settings(), "last_run_at": t.last_run_at, "last_run_status": t.last_run_status,
             "last_success_at": t.last_success_at, "next_run": backup_schedule.next_run("baumlab", 0),
             "running": backup_engine.is_running("baumlab", 0), "repo_url": baumlab_kit.repo_url(),
             "last_verified_at": check.completed_at if check else None,
             "last_verify_status": check.status if check else None,
             "last_verify_message": check.error if check else None,
+            "test_copy": baumlab_test_copy.current(),
+            "test_copy_run": {"type": copy_run.run_type, "status": copy_run.status, "error": copy_run.error,
+                              "at": copy_run.completed_at} if copy_run else None,
             "freshness": backup_schedule.freshness(t.enabled, t.schedule_cron, t.last_run_status, t.last_success_at)}
 
 
-def _start_baumlab_kit(func):
+def _start_baumlab_kit(func, *args):
     if backup_engine.is_running("baumlab", 0):
         raise HTTPException(status_code=409, detail="BaumLab's own kit is busy")
     if not recovery_crypto.status()["set"]:
         raise HTTPException(status_code=422, detail="Set a recovery passphrase first")
     if not baumlab_kit.settings()["destination_id"]:
         raise HTTPException(status_code=422, detail="Choose a destination and save first")
-    backup_schedule.run_now(func)
+    backup_schedule.run_now(func, *args)
     return {"status": "started"}
 
 
@@ -398,3 +404,34 @@ def baumlab_kit_archives():
         return baumlab_kit.list_archives()
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+
+class TestCopyIn(BaseModel):
+    filename: str
+    connection: str
+    endpoint_id: int
+    endpoint_name: str = ""
+    port: int = Field(3100, ge=1, le=65535)
+    replace: bool = False
+    passphrase: Optional[str] = None           # only needed if the kit was made with an older passphrase
+
+
+@router.post("/baumlab-kit/test-copy")
+def deploy_test_copy(data: TestCopyIn, user: User = Depends(require_admin)):
+    """Deploy a paused copy of BaumLab from one of its kits on any environment Portainer manages."""
+    if not re.match(r"^baumlab_[^/\\]+\.tar\.gz\.enc$", data.filename):
+        raise HTTPException(status_code=422, detail="Invalid archive name")
+    _check_connection(data.connection)
+    here = baumlab_test_copy.current()
+    if here and (here["connection"], here["endpoint_id"]) != (data.connection, data.endpoint_id):
+        # Only one is remembered, and a forgotten copy would keep every credential on that host
+        raise HTTPException(status_code=409, detail=f"There is already a test copy at {here['url']}. Remove it first")
+    return _start_baumlab_kit(baumlab_test_copy.deploy, data.filename, data.connection, data.endpoint_id,
+                              data.endpoint_name, data.port, data.replace, data.passphrase, user.username)
+
+
+@router.post("/baumlab-kit/test-copy/remove")
+def remove_test_copy():
+    if not baumlab_test_copy.current():
+        raise HTTPException(status_code=404, detail="There is no test copy")
+    return _start_baumlab_kit(baumlab_test_copy.remove)

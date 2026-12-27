@@ -14,7 +14,7 @@ from datetime import datetime
 import httpx
 
 from . import alerts
-from .config_service import read_config, decrypt
+from .config_service import PAUSED, read_config, decrypt
 
 DEFAULT_REPO = "Bruiserbaum/BaumLab"
 _TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")   # skips other tag series like suite-v1.1.0
@@ -158,6 +158,8 @@ async def list_stacks(connection_name: str) -> list[dict]:
 async def apply(tag: str):
     """Start redeploying the configured stack at `tag`. Returns immediately."""
     global _task
+    if PAUSED:       # its settings point at the real BaumLab's stack
+        raise UpdateError("This is a paused test copy: updating here would redeploy the real BaumLab")
     if _state["updating"]:
         raise UpdateError("An update is already in progress")
     if not _parse(tag):

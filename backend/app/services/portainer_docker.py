@@ -145,6 +145,11 @@ class PortainerDocker:
         self._json("POST", "/volumes/create", f"Create volume {name}",
                    json={"Name": name, "Driver": driver or "local", "Labels": labels or {}})
 
+    def remove_volume(self, name: str):
+        r = self.http.delete(self._d(f"/volumes/{name}"))
+        if r.status_code != 404:
+            _check(r, f"Remove volume {name}")
+
     def create_helper(self, binds: list[str], cmd: Optional[list[str]] = None) -> str:
         """A stopped helper container with the given mounts, for copying data in."""
         created = self._json("POST", "/containers/create", "Create helper container",
@@ -174,17 +179,36 @@ class PortainerDocker:
         _check(r, "List Portainer stacks")
         return [s for s in r.json() or [] if s.get("EndpointId") == self.endpoint_id]
 
+    def endpoint(self) -> dict:
+        r = self.http.get(f"/api/endpoints/{self.endpoint_id}")
+        _check(r, "Read the environment")
+        return r.json()
+
     def stack_file(self, stack_id: int) -> str:
         r = self.http.get(f"/api/stacks/{stack_id}/file")
         _check(r, "Read stack file")
         return r.json().get("StackFileContent", "")
 
     def create_stack(self, name: str, compose: str, env: list[dict]) -> dict:
-        body = {"name": name, "stackFileContent": compose, "env": env}
-        r = self.http.post("/api/stacks/create/standalone/string", params={"endpointId": self.endpoint_id},
+        return self._create_stack("string", name, {"stackFileContent": compose, "env": env})
+
+    def create_git_stack(self, name: str, url: str, ref: str, compose_file: str, env: list[dict]) -> dict:
+        """Deploy from a public Git repository. An empty ref is its default branch."""
+        return self._create_stack("repository", name, {"repositoryURL": url, "repositoryReferenceName": ref,
+                                                       "composeFile": compose_file, "env": env})
+
+    def delete_stack(self, stack_id: int):
+        """Take a stack down and forget it. Its external volumes stay."""
+        r = self.http.delete(f"/api/stacks/{stack_id}", params={"endpointId": self.endpoint_id},
+                             timeout=httpx.Timeout(60.0, read=300.0))
+        _check(r, "Remove stack")
+
+    def _create_stack(self, method: str, name: str, body: dict) -> dict:
+        body = {"name": name, **body}
+        r = self.http.post(f"/api/stacks/create/standalone/{method}", params={"endpointId": self.endpoint_id},
                            json=body, timeout=httpx.Timeout(60.0, read=1800.0))
         if r.status_code in (404, 405):        # Portainer before 2.19
-            r = self.http.post("/api/stacks", params={"type": 2, "method": "string", "endpointId": self.endpoint_id},
+            r = self.http.post("/api/stacks", params={"type": 2, "method": method, "endpointId": self.endpoint_id},
                                json=body, timeout=httpx.Timeout(60.0, read=1800.0))
         _check(r, f"Deploy stack {name}")
         return self._deployed(name, r.json())
