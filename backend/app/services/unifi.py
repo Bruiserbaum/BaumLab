@@ -9,8 +9,19 @@ Controller types:
   classic — login: POST /api/login       data: /api/s/{site}/...
   udm     — login: POST /api/auth/login  data: /proxy/network/api/s/{site}/...
 """
-import httpx
+import re
 from typing import Optional
+
+import httpx
+
+from .config_service import decrypt, read_config
+
+BACKUP_TIMEOUT = 600          # the console answers only once the backup file is written
+_BACKUP_URL = re.compile(r"(?:/proxy/network)?(/dl/(?:auto)?backup/[A-Za-z0-9][A-Za-z0-9_.-]*\.unf)")
+
+
+class UniFiError(Exception):
+    pass
 
 
 class UniFiClient:
@@ -44,6 +55,9 @@ class UniFiClient:
         login_path = "/api/auth/login" if self._is_udm else "/api/login"
         r = await self._client.post(f"{self.base}{login_path}", json=self._creds)
         r.raise_for_status()
+        # UniFi OS wants this on every request that isn't a GET when signed in with a cookie
+        if r.headers.get("x-csrf-token"):
+            self._client.headers["X-CSRF-Token"] = r.headers["x-csrf-token"]
         self._logged_in = True
 
     async def _get(self, path: str) -> list[dict]:
@@ -76,6 +90,54 @@ class UniFiClient:
                 return d.get("port_table", [])
         return []
 
+    async def download_backup(self, path: str) -> str:
+        """Have the Network application write a settings-only backup (.unf) now and save it to `path`.
+        Changes no settings. Returns the file name the console gave it."""
+        try:
+            if not self._logged_in:
+                await self.login()
+            root = self.base + ("/proxy/network" if self._is_udm else "")
+            # days: how much traffic history to include. 0 = settings only
+            r = await self._client.post(f"{root}/api/s/{self.site}/cmd/backup", json={"cmd": "backup", "days": 0},
+                                        timeout=BACKUP_TIMEOUT)
+            r.raise_for_status()
+            data = r.json().get("data") or [{}]
+            found = _BACKUP_URL.fullmatch(str(data[0].get("url", "")))
+            if not found:
+                raise UniFiError("UniFi didn't say where its backup file is, so this version may not support it")
+            async with self._client.stream("GET", root + found[1], timeout=BACKUP_TIMEOUT) as r:
+                r.raise_for_status()
+                with open(path, "wb") as fh:
+                    async for chunk in r.aiter_bytes():
+                        fh.write(chunk)
+            return found[1].rsplit("/", 1)[1]
+        except httpx.HTTPStatusError as e:
+            code = e.response.status_code
+            if code in (401, 403, 499):
+                raise UniFiError(f"UniFi refused the request ({code}). Making a backup needs an API key, or a local account "
+                                 "without two-factor sign-in, that belongs to a full admin (Settings → UniFi)") from None
+            raise UniFiError(f"UniFi answered {code} to {e.request.url.path}") from None
+        except httpx.HTTPError as e:
+            raise UniFiError(f"The connection to UniFi at {self.base} failed: {e or type(e).__name__}") from None
+        except ValueError:
+            raise UniFiError("UniFi's answer wasn't readable. Check the address and controller type (Settings → UniFi)") from None
+
     async def close(self):
         if self._client:
             await self._client.aclose()
+
+
+def from_config() -> Optional[UniFiClient]:
+    """A client for the console in Settings → UniFi, or None when there isn't one."""
+    uf = read_config().get("unifi", {})
+    if not uf.get("url"):
+        return None
+    return UniFiClient(
+        url=uf["url"],
+        username=uf.get("username", ""),
+        password=decrypt(uf.get("password", "")),
+        site=uf.get("site", "default"),
+        verify_ssl=uf.get("verify_ssl", False),
+        api_key=decrypt(uf.get("api_key", "")),
+        controller_type=uf.get("controller_type", "classic"),
+    )
