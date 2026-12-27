@@ -21,7 +21,7 @@ from sqlmodel import Session, select
 from ..database import get_session
 from ..models.user import User, UserPublic
 from ..services import log_collector
-from ..services.config_service import decrypt as _decrypt, encrypt as _encrypt
+from ..services.config_service import PAUSED, decrypt as _decrypt, encrypt as _encrypt
 from ..services.auth import (
     verify_password,
     create_access_token,
@@ -45,7 +45,7 @@ def version():
         built = open("/app/BUILD_TIME").read().strip()
     except OSError:
         built = None      # running outside the Docker image
-    return {"version": APP_VERSION, "built": built}
+    return {"version": APP_VERSION, "built": built, "paused": PAUSED}
 
 # ── OIDC config ───────────────────────────────────────────────────────────────
 _OIDC_ENABLED           = os.getenv("OIDC_ENABLED", "false").lower() == "true"

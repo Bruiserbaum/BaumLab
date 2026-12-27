@@ -7,7 +7,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from ..database import get_session
@@ -15,7 +15,7 @@ from ..models.backup import BackupDestination, RecoveryKit
 from ..models.portainer import ContainerSnapshot
 from ..models.user import User
 from ..models.vault import VaultAudit
-from ..services import backup_engine, backup_schedule, recovery_crypto, recovery_kits, vault_backup
+from ..services import backup_engine, backup_schedule, baumlab_kit, recovery_crypto, recovery_kits, vault_backup
 from ..services.auth import require_admin
 from ..services.config_service import read_config
 
@@ -327,3 +327,74 @@ async def import_vault_backup(file: UploadFile = File(...), passphrase: str = Fo
         return await asyncio.to_thread(vault_backup.restore_text, raw.decode("utf-8"), passphrase or None, user.username)
     except (ValueError, UnicodeDecodeError, KeyError) as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+# ── BaumLab's own kit ──────────────────────────────────────────────────────────
+# Made and checked here, restored with restore.sh: by the time it's needed there is no BaumLab to click in
+
+class BaumlabKitIn(BaseModel):
+    destination_id: Optional[int] = None
+    schedule_cron: Optional[str] = "45 3 * * *"
+    retention_days: int = Field(30, ge=0)
+    enabled: bool = False
+
+
+def _baumlab_kit_status() -> dict:
+    t, check = baumlab_kit.target(), baumlab_kit.last_verify()
+    return {**baumlab_kit.settings(), "last_run_at": t.last_run_at, "last_run_status": t.last_run_status,
+            "last_success_at": t.last_success_at, "next_run": backup_schedule.next_run("baumlab", 0),
+            "running": backup_engine.is_running("baumlab", 0), "repo_url": baumlab_kit.repo_url(),
+            "last_verified_at": check.completed_at if check else None,
+            "last_verify_status": check.status if check else None,
+            "last_verify_message": check.error if check else None,
+            "freshness": backup_schedule.freshness(t.enabled, t.schedule_cron, t.last_run_status, t.last_success_at)}
+
+
+def _start_baumlab_kit(func):
+    if backup_engine.is_running("baumlab", 0):
+        raise HTTPException(status_code=409, detail="BaumLab's own kit is busy")
+    if not recovery_crypto.status()["set"]:
+        raise HTTPException(status_code=422, detail="Set a recovery passphrase first")
+    if not baumlab_kit.settings()["destination_id"]:
+        raise HTTPException(status_code=422, detail="Choose a destination and save first")
+    backup_schedule.run_now(func)
+    return {"status": "started"}
+
+
+@router.get("/baumlab-kit")
+def baumlab_kit_status():
+    return _baumlab_kit_status()
+
+
+@router.put("/baumlab-kit")
+def save_baumlab_kit(data: BaumlabKitIn, session: Session = Depends(get_session)):
+    if data.destination_id is not None:
+        _get(session, BackupDestination, data.destination_id, "Destination")
+    if data.enabled and data.destination_id is None:
+        raise HTTPException(status_code=422, detail="Choose a destination")
+    if data.schedule_cron:
+        try:
+            backup_schedule.parse_cron(data.schedule_cron)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+    baumlab_kit.save_settings({**data.model_dump(), "schedule_cron": data.schedule_cron or None})
+    backup_schedule.schedule_baumlab()
+    return _baumlab_kit_status()
+
+
+@router.post("/baumlab-kit/run")
+def run_baumlab_kit():
+    return _start_baumlab_kit(baumlab_kit.run_backup)
+
+
+@router.post("/baumlab-kit/verify")
+def verify_baumlab_kit():
+    return _start_baumlab_kit(baumlab_kit.run_verify)
+
+
+@router.get("/baumlab-kit/archives")
+def baumlab_kit_archives():
+    try:
+        return baumlab_kit.list_archives()
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))

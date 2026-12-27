@@ -7,11 +7,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from apscheduler.triggers.cron import CronTrigger
+from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from ..database import engine
 from ..models.backup import BackupJob, BackupRecord, BackupStack, RecoveryKit, SshBackup
-from . import alerts, backup_engine, recovery_kits, ssh_backup, vault_backup
+from . import alerts, backup_engine, baumlab_kit, config_service, recovery_kits, ssh_backup, vault_backup
 
 _scheduler = None
 MANUAL_STACK_STALE_DAYS = 30
@@ -31,8 +32,11 @@ def init(scheduler):
         for b in s.exec(select(SshBackup)).all():
             schedule_ssh(b)
     schedule_vault()
+    schedule_baumlab()
     # Every Sunday morning, download each kit's newest archive and check it end to end
     scheduler.add_job(recovery_kits.verify_all, CronTrigger.from_crontab("0 5 * * 0"), id="verify_kits",
+                      replace_existing=True, misfire_grace_time=6 * 3600, coalesce=True, max_instances=1)
+    scheduler.add_job(baumlab_kit.verify_scheduled, CronTrigger.from_crontab("40 4 * * 0"), id="verify_baumlab_kit",
                       replace_existing=True, misfire_grace_time=6 * 3600, coalesce=True, max_instances=1)
 
 
@@ -77,6 +81,11 @@ def schedule_vault():
     _set("backup_vault_0", vault_backup.run_vault_backup, t.schedule_cron, t.enabled, [])
 
 
+def schedule_baumlab():
+    t = baumlab_kit.target()
+    _set("backup_baumlab_0", baumlab_kit.run_backup, t.schedule_cron, t.enabled, [])
+
+
 def unschedule(kind: str, target_id: int):
     if _scheduler and _scheduler.get_job(f"backup_{kind}_{target_id}"):
         _scheduler.remove_job(f"backup_{kind}_{target_id}")
@@ -89,6 +98,9 @@ def next_run(kind: str, target_id: int) -> Optional[str]:
 
 def run_now(func, *args):
     """Run a backup/restore once, immediately, in the scheduler's thread pool."""
+    if config_service.PAUSED:
+        raise HTTPException(status_code=409, detail="This copy of BaumLab is paused, so it runs no backups or restores. "
+                                                    "Remove BAUMLAB_PAUSED from its environment to use it for real.")
     _scheduler.add_job(func, args=list(args), misfire_grace_time=None)
 
 
@@ -130,7 +142,7 @@ def check_stale_alerts():
                   [("stack", x) for x in s.exec(select(BackupStack)).all()] + \
                   [("recovery kit", k) for k in s.exec(select(RecoveryKit)).all()] + \
                   [("SSH machine", b) for b in s.exec(select(SshBackup)).all()] + \
-                  [("vault backup", vault_backup.target())]
+                  [("vault backup", vault_backup.target()), ("recovery kit", baumlab_kit.target())]
     for kind, t in targets:
         status = freshness(t.enabled, t.schedule_cron, t.last_run_status, t.last_success_at)
         prev = alerts.transition(f"backup:{kind.split()[-1]}:{t.id}", status)

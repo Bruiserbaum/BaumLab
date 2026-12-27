@@ -17,11 +17,19 @@ _SECRET_KEY = os.getenv("SECRET_KEY", "change-me-in-production")
 
 _ENC_PREFIX = "enc:"
 
+# A restored copy started to try a recovery kit (restore.sh --paused): it holds the real credentials, so it
+# must not run the real BaumLab's backups, retention, alerts and syncs a second time
+PAUSED = os.getenv("BAUMLAB_PAUSED", "false").strip().lower() == "true"
+
+
+def fernet_for(secret_key: str) -> Fernet:
+    # Derive a 32-byte URL-safe base64 key from SECRET_KEY via SHA-256
+    raw = hashlib.sha256(secret_key.encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(raw))
+
 
 def _fernet() -> Fernet:
-    # Derive a 32-byte URL-safe base64 key from SECRET_KEY via SHA-256
-    raw = hashlib.sha256(_SECRET_KEY.encode()).digest()
-    return Fernet(base64.urlsafe_b64encode(raw))
+    return fernet_for(_SECRET_KEY)
 
 
 def encrypt(value: str) -> str:

@@ -55,9 +55,10 @@ def save_settings(data: dict):
     write_config(cfg)
 
 
-def _last_runs() -> tuple[Optional[BackupRun], Optional[BackupRun]]:
+def last_runs(kind: str, run_type: str = "backup") -> tuple[Optional[BackupRun], Optional[BackupRun]]:
+    """(newest finished run, newest one that worked) of a backup whose settings live in config.yaml."""
     with Session(engine) as s:
-        q = select(BackupRun).where(BackupRun.kind == "vault", BackupRun.run_type == "backup", BackupRun.status != "running")
+        q = select(BackupRun).where(BackupRun.kind == kind, BackupRun.run_type == run_type, BackupRun.status != "running")
         last = s.exec(q.order_by(BackupRun.started_at.desc())).first()
         ok = s.exec(q.where(BackupRun.status.in_(["success", "warning"])).order_by(BackupRun.started_at.desc())).first()
     return last, ok
@@ -66,7 +67,7 @@ def _last_runs() -> tuple[Optional[BackupRun], Optional[BackupRun]]:
 def target() -> SimpleNamespace:
     """The vault backup in the same shape as a job/stack/kit, for freshness and stale alerts."""
     cfg = settings()
-    last, ok = _last_runs()
+    last, ok = last_runs("vault")
     return SimpleNamespace(id=0, name="Vault", enabled=bool(cfg["enabled"] and cfg["destination_id"]),
                            schedule_cron=cfg["schedule_cron"], last_run_status=last.status if last else None,
                            last_run_at=last.completed_at if last else None,

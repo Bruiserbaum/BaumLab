@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import BaumLabKitCard from './BaumLabKit'
 import { API, CRON_PRESETS, Field, Modal, StatusBadge, ago, apiJson, fmtBytes, fullDate, ServicePicker } from './common'
 
 const blankKit = {
@@ -529,6 +530,7 @@ export default function Kits({ api, destinations, services, notify, openRun }) {
   return (
     <div>
       {passphrase && <PassphraseCard api={api} status={passphrase} onChange={setPassphrase} notify={notify} />}
+      <BaumLabKitCard api={api} destinations={destinations} passphraseSet={!!passphrase?.set} notify={notify} openRun={openRun} />
       <VaultBackupCard api={api} destinations={destinations} passphraseSet={!!passphrase?.set} notify={notify} openRun={openRun} />
       {editing ? (
         <KitForm api={api} initial={editing} destinations={destinations} services={services} notify={notify}
