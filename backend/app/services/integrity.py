@@ -243,6 +243,11 @@ def _check_runtime(has_backups: bool) -> list[dict]:
             backup_schedule.schedule_baumlab()
             out.append({"key": None, "check": "Backups", "severity": "fixed",
                         "text": "Re-registered the schedule for BaumLab's own recovery kit", "link": "/backups?tab=kits"})
+        uf = backup_schedule.unifi_backup.target()
+        if uf.enabled and uf.schedule_cron and not backup_schedule.next_run("unifi", 0):
+            backup_schedule.schedule_unifi()
+            out.append({"key": None, "check": "Backups", "severity": "fixed",
+                        "text": "Re-registered the UniFi backup schedule", "link": "/backups?tab=kits"})
     except Exception as e:
         out.append({"key": "scheduler", "check": "Backups", "severity": "error",
                     "text": f"Couldn't verify backup schedules: {e}", "link": "/backups"})

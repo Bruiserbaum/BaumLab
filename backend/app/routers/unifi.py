@@ -1,25 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException
-from ..services.unifi import UniFiClient
+from ..services.unifi import UniFiClient, from_config
 from ..services.auth import get_current_user
-from ..services.config_service import read_config, decrypt
 
 router = APIRouter(prefix="/api/unifi", tags=["unifi"], dependencies=[Depends(get_current_user)])
 
 
 def _get_client() -> UniFiClient:
-    cfg = read_config()
-    uf = cfg.get("unifi", {})
-    if not uf.get("url"):
+    client = from_config()
+    if not client:
         raise HTTPException(status_code=503, detail="UniFi not configured")
-    return UniFiClient(
-        url=uf["url"],
-        username=uf.get("username", ""),
-        password=decrypt(uf.get("password", "")),
-        site=uf.get("site", "default"),
-        verify_ssl=uf.get("verify_ssl", False),
-        api_key=decrypt(uf.get("api_key", "")),
-        controller_type=uf.get("controller_type", "classic"),
-    )
+    return client
 
 
 @router.get("/clients")

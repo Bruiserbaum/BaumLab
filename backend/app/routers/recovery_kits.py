@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
@@ -15,7 +15,7 @@ from ..models.backup import BackupDestination, RecoveryKit
 from ..models.portainer import ContainerSnapshot
 from ..models.user import User
 from ..models.vault import VaultAudit
-from ..services import backup_engine, backup_schedule, baumlab_kit, baumlab_test_copy, recovery_crypto, recovery_kits, vault_backup
+from ..services import backup_engine, backup_schedule, baumlab_kit, baumlab_test_copy, recovery_crypto, recovery_kits, unifi_backup, vault_backup
 from ..services.auth import require_admin
 from ..services.config_service import read_config
 
@@ -435,3 +435,81 @@ def remove_test_copy():
     if not baumlab_test_copy.current():
         raise HTTPException(status_code=404, detail="There is no test copy")
     return _start_baumlab_kit(baumlab_test_copy.remove)
+
+
+# ── UniFi console ──────────────────────────────────────────────────────────────
+
+class UnifiBackupIn(BaseModel):
+    destination_id: Optional[int] = None
+    schedule_cron: Optional[str] = "20 3 * * *"
+    retention_days: int = Field(90, ge=0)
+    enabled: bool = False
+
+
+class UnifiDownloadIn(BaseModel):
+    filename: str
+    passphrase: Optional[str] = None           # only needed if it was made with an older passphrase
+
+
+def _unifi_status() -> dict:
+    t = unifi_backup.target()
+    return {**unifi_backup.settings(), "last_run_at": t.last_run_at, "last_run_status": t.last_run_status,
+            "last_success_at": t.last_success_at, "next_run": backup_schedule.next_run("unifi", 0),
+            "running": backup_engine.is_running("unifi", 0), "configured": unifi_backup.configured(),
+            "freshness": backup_schedule.freshness(t.enabled, t.schedule_cron, t.last_run_status, t.last_success_at)}
+
+
+@router.get("/unifi-backup")
+def unifi_backup_status():
+    return _unifi_status()
+
+
+@router.put("/unifi-backup")
+def save_unifi_backup(data: UnifiBackupIn, session: Session = Depends(get_session)):
+    if data.destination_id is not None:
+        _get(session, BackupDestination, data.destination_id, "Destination")
+    if data.enabled and data.destination_id is None:
+        raise HTTPException(status_code=422, detail="Choose a destination")
+    if data.schedule_cron:
+        try:
+            backup_schedule.parse_cron(data.schedule_cron)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+    unifi_backup.save_settings({**data.model_dump(), "schedule_cron": data.schedule_cron or None})
+    backup_schedule.schedule_unifi()
+    return _unifi_status()
+
+
+@router.post("/unifi-backup/run")
+def run_unifi_backup():
+    if backup_engine.is_running("unifi", 0):
+        raise HTTPException(status_code=409, detail="The UniFi backup is already running")
+    if not recovery_crypto.status()["set"]:
+        raise HTTPException(status_code=422, detail="Set a recovery passphrase first")
+    if not unifi_backup.configured():
+        raise HTTPException(status_code=422, detail="Connect UniFi first (Settings → UniFi)")
+    if not unifi_backup.settings()["destination_id"]:
+        raise HTTPException(status_code=422, detail="Choose a destination and save first")
+    backup_schedule.run_now(unifi_backup.run_backup)
+    return {"status": "started"}
+
+
+@router.get("/unifi-backup/archives")
+def unifi_backup_archives():
+    try:
+        return unifi_backup.list_archives()
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/unifi-backup/download")
+def download_unifi_backup(data: UnifiDownloadIn):
+    """The decrypted .unf, ready to upload to a console — POST so it's never cached."""
+    if not re.match(r"^unifi_[^/\\]+\.tar\.gz\.enc$", data.filename):
+        raise HTTPException(status_code=422, detail="Invalid archive name")
+    try:
+        name, content = unifi_backup.fetch(data.filename, data.passphrase)
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return Response(content, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
