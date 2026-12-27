@@ -235,6 +235,14 @@ def _check_runtime(has_backups: bool) -> list[dict]:
             backup_schedule.schedule_vault()
             out.append({"key": None, "check": "Backups", "severity": "fixed",
                         "text": "Re-registered the vault backup schedule", "link": "/backups?tab=kits"})
+        own = backup_schedule.baumlab_kit.target()
+        if not own.enabled:
+            out.append({"key": "baumlab-kit", "check": "Backups", "severity": "info",
+                        "text": "BaumLab doesn't back itself up yet — turn on its own recovery kit", "link": "/backups?tab=kits"})
+        elif own.schedule_cron and not backup_schedule.next_run("baumlab", 0):
+            backup_schedule.schedule_baumlab()
+            out.append({"key": None, "check": "Backups", "severity": "fixed",
+                        "text": "Re-registered the schedule for BaumLab's own recovery kit", "link": "/backups?tab=kits"})
     except Exception as e:
         out.append({"key": "scheduler", "check": "Backups", "severity": "error",
                     "text": f"Couldn't verify backup schedules: {e}", "link": "/backups"})

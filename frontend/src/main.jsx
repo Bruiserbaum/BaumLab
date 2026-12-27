@@ -42,12 +42,14 @@ function App() {
   const [apiBuilt, setApiBuilt] = useState(null)
   const [staleUi, setStaleUi] = useState(false)
   const [newVersion, setNewVersion] = useState('')
+  const [paused, setPaused] = useState(false)
 
   useEffect(() => {
     fetch('/api/auth/version').then(r => r.ok ? r.json() : null).then(d => {
       if (!d) return
       setAppVersion(d.version)
       setApiBuilt(d.built)
+      setPaused(!!d.paused)
       // Both images build within minutes of each other on a redeploy; a much older page means a cached bundle
       if (d.built && new Date(d.built) - new Date(__UI_BUILT__) > 30 * 60 * 1000) setStaleUi(true)
     })
@@ -144,6 +146,12 @@ function App() {
           </div>
         </nav>
         <main className="content">
+          {paused && (
+            <div className="card" style={{ borderColor: 'var(--yellow)', fontSize: 13 }}>
+              <b style={{ color: 'var(--yellow)' }}>Paused copy.</b> This BaumLab was restored to try a recovery kit. It runs no
+              backups, checks, alerts or syncs, but anything you change by hand on your servers is real.
+            </div>
+          )}
           <PageBoundary>
           <Routes>
             <Route path="/" element={<DashboardPage />} />

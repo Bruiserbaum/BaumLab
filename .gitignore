@@ -1,6 +1,10 @@
 # Data and secrets
 data/
 config/config.yaml
+.env
+portainer.env
+*.before-restore-*
+.restore-*/
 !config/config.yaml.example
 
 # Python

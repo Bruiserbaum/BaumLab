@@ -63,13 +63,15 @@ services:
       - VAULT_KEY=${VAULT_KEY:-}
       # Other sites allowed full API access from a browser (comma-separated); empty = plain GETs only
       - CORS_ORIGINS=${CORS_ORIGINS:-}
-      # Authentik SSO (OIDC) — uncomment and fill in .env to enable
-      # - OIDC_ENABLED=${OIDC_ENABLED:-false}
-      # - OIDC_ISSUER=${OIDC_ISSUER}
-      # - OIDC_CLIENT_ID=${OIDC_CLIENT_ID}
-      # - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
-      # - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI}
-      # - OIDC_FRONTEND_URL=${OIDC_FRONTEND_URL}
+      # true = a copy started to try a recovery kit: runs no backups, checks, alerts or syncs (restore.sh --paused)
+      - BAUMLAB_PAUSED=${BAUMLAB_PAUSED:-false}
+      # Authentik SSO (OIDC) — set OIDC_ENABLED=true and the rest in .env to enable
+      - OIDC_ENABLED=${OIDC_ENABLED:-false}
+      - OIDC_ISSUER=${OIDC_ISSUER:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI:-}
+      - OIDC_FRONTEND_URL=${OIDC_FRONTEND_URL:-}
     networks:
       - baumlab
     depends_on:

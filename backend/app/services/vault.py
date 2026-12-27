@@ -19,10 +19,14 @@ from .auth import SECRET_KEY, DEFAULT_SECRET_KEY, HEADER_AUTH_ENABLED, PROXY_SEC
 VAULT_KEY = os.getenv("VAULT_KEY", "").strip()
 
 
-def _fernet() -> Fernet:
+def fernet_for(key: str) -> Fernet:
     # Domain-separated from config_service's key so the two never share ciphertext keys
-    raw = hashlib.sha256(b"baumlab-vault:" + (VAULT_KEY or SECRET_KEY).encode()).digest()
+    raw = hashlib.sha256(b"baumlab-vault:" + key.encode()).digest()
     return Fernet(base64.urlsafe_b64encode(raw))
+
+
+def _fernet() -> Fernet:
+    return fernet_for(VAULT_KEY or SECRET_KEY)
 
 
 def encrypt(value: str) -> str:

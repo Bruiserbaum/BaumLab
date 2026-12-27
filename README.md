@@ -127,6 +127,7 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   - **one-click restore** to any Portainer environment: recreate volumes and folders, copy the data back, deploy the stack with its environment, and load the databases from their dumps while the rest of the stack is stopped. An import that isn't complete fails the restore and leaves the other containers stopped
   - **Hardened**: dumps are retried and checked for their end marker; if one still fails, the service is stopped and its files copied cold instead, then started again (databases first) and watched until it's running and healthy — with a critical alert if it doesn't come back. Every copy is re-read to catch truncation, scratch space is checked before and during the run, the packed kit is re-read before upload, the uploaded size is confirmed at the destination, and old kits are only pruned after a complete one is stored
   - **Weekly verification** (and a Verify button): the newest kit is downloaded and checked end to end — archive integrity, every data copy and dump, the compose file, and that the current passphrase still opens its secrets
+- **BaumLab's own recovery kit**: BaumLab itself (database, vault, settings, icons and the stack's keys), encrypted with the recovery passphrase, on a schedule to any destination. Each kit is opened again and checked before upload, and the newest is checked weekly. It is restored with a script, so it needs no running BaumLab: see [Recovering BaumLab](#recovering-baumlab)
 - **Container jobs**: archive Docker volumes and bind mounts, optional PostgreSQL / MySQL dump, optionally stop containers for a consistent copy (restarted before the upload), cron schedules and retention
 - **Stack backups** for disaster recovery: a compose project's named volumes, its environment (encrypted) and the repo it deploys from
 - **Machine backups over SSH**, for machines with no Docker or Portainer (a dedicated nginx proxy, a Pi, a VPS):
@@ -331,7 +332,7 @@ BaumLab supports OIDC login via Authentik. When enabled, a **Login with Authenti
 1. In Authentik, create an **OAuth2/OpenID Provider** and an **Application** for it.
 2. Set the redirect URI to: `http://your-server:8100/api/auth/oidc/callback`
    (or `https://baumlab.yourdomain.com/api/auth/oidc/callback` if behind a reverse proxy)
-3. Set the OIDC env vars in `.env` and uncomment them in `docker-compose.yml`.
+3. Set the OIDC env vars in `.env` (or the Portainer stack's environment), with `OIDC_ENABLED=true`.
 4. Rebuild and restart: `docker compose up -d --build`
 
 First-time SSO users get a local account created automatically. OIDC users cannot log in with a password — their account is linked to the Authentik subject ID.
@@ -380,6 +381,33 @@ The api container mounts `/var/run/docker.sock` so it can stop and start contain
 3. Stop BaumLabBackup, then enable the imported jobs. They are imported disabled so nothing runs twice.
 
 Existing archives stay restorable.
+
+---
+
+## Recovering BaumLab
+
+**Set it up:** Backups → Recovery kits → **BaumLab itself**. Pick a destination that isn't on BaumLab's own machine and press Save. Keep two things outside BaumLab: the **recovery passphrase** and the **login for that destination**.
+
+**Restore** on any Linux machine with Docker and Git. Download the newest `baumlab_….tar.gz.enc` from the destination, then:
+
+```bash
+git clone https://github.com/Bruiserbaum/BaumLab.git /opt/baumlab
+sudo /opt/baumlab/restore.sh /path/to/baumlab_DATE.tar.gz.enc
+```
+
+It asks for the passphrase, puts the data, settings and `.env` in place, switches to the version the kit was made with (when known) and starts BaumLab. Sign in with your usual BaumLab username and password.
+
+| Option | What it does |
+|--------|--------------|
+| `--paused` | Try a kit while the real BaumLab keeps running, on another machine. The copy runs no backups, checks, alerts or syncs, and doesn't start OpenVAS. To turn it into the real one, remove `BAUMLAB_PAUSED` from `.env` and run `docker compose -p baumlab up -d` |
+| `--files-only` | Put the files in place without starting anything, and show what to enter to deploy it as a Portainer Git stack |
+| `--data`, `--config` | Use other folders than before |
+| `--replace` | Rename existing BaumLab files instead of refusing to touch them |
+| `--latest` | Use the clone's version rather than the kit's |
+
+**Not in the kit:** Syslog lines, the mail relay's stored messages, and OpenVAS's data. OpenVAS downloads its feeds again and BaumLab sets its password again, but its scan tasks and results are lost.
+
+Run `restore.sh` from the repository, never a copy found next to the kits: it asks for the passphrase.
 
 ---
 

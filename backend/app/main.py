@@ -28,12 +28,12 @@ from .services import git_sync, updater, repo_tracker, backup_schedule, alerts, 
 from .services import mail_relay
 from .services import ssh_profiles, nmap_runner, housekeeping, sysinfo
 from .services.syslog_listener import trim as trim_syslog
-from .services.config_service import read_config, secure_existing_config
+from .services.config_service import PAUSED, read_config, secure_existing_config
 from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.23.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.24.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -219,7 +219,7 @@ async def lifespan(app: FastAPI):
     syslog_transport = None
     cfg = read_config()
     syslog_cfg = cfg.get("syslog", {})
-    if syslog_cfg.get("enabled", True):
+    if syslog_cfg.get("enabled", True) and not PAUSED:
         syslog_port = _int_setting(syslog_cfg.get("port", 514), 514, 1, 65535)
         try:
             syslog_transport, _ = await start_syslog_listener(engine, port=syslog_port)
@@ -259,13 +259,16 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(sysinfo.sample_quietly, "interval", minutes=1, id="system_sample",
                       next_run_time=datetime.now() + timedelta(seconds=30), max_instances=1, coalesce=True)
     # BaumLab's own container logs (OpenVAS, ui, api) → Syslog
-    log_collector.start()
     # Mail relay for LAN devices: SMTP listener (own thread), queue delivery, cleanup
-    mail_relay.start()
+    if not PAUSED:
+        log_collector.start()
+        mail_relay.start()
     scheduler.add_job(mail_relay.deliver_due, "interval", seconds=30, id="mail_relay_deliver")
     scheduler.add_job(mail_relay.trim, "interval", hours=1, id="mail_relay_trim")
 
-    scheduler.start()
+    scheduler.start(paused=PAUSED)
+    if PAUSED:
+        print("BAUMLAB_PAUSED is on: no backups, checks, alerts or syncs will run")
     yield
     scheduler.shutdown()
     mail_relay.stop()
