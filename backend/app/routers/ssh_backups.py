@@ -13,9 +13,10 @@ from ..models.backup import BackupDestination, SshBackup, SshBackupProfile
 from ..models.terminal import SshHost
 from ..models.user import User
 from ..services import backup_docker as dk
-from ..services import backup_engine, backup_schedule, recovery_crypto, ssh_backup, ssh_detect, ssh_profiles
+from ..services import backup_engine, backup_schedule, proxy_copy, recovery_crypto, ssh_backup, ssh_detect, ssh_profiles
 from ..services import backup_storage as st
 from ..services.auth import require_admin
+from .recovery_kits import _check_connection
 
 router = APIRouter(prefix="/api/backups/ssh", tags=["backups"], dependencies=[Depends(require_admin)])
 
@@ -75,6 +76,19 @@ class RestoreIn(BaseModel):
     folder: Optional[str] = None
     run_commands: bool = True
     host_id: Optional[int] = None             # another machine to restore onto; default: the one backed up
+    passphrase: Optional[str] = None          # only if the archive was encrypted with an older recovery passphrase
+
+
+class ProxyCopyIn(BaseModel):
+    filename: str
+    connection: str
+    endpoint_id: int
+    endpoint_name: str = ""
+    http_port: int = PField(8080, ge=1, le=65535)
+    https_port: int = PField(8443, ge=1, le=65535)
+    admin_port: int = PField(8181, ge=1, le=65535)
+    replace: bool = False
+    version: Optional[str] = None             # only if the backup doesn't say, or to run a newer one
     passphrase: Optional[str] = None          # only if the archive was encrypted with an older recovery passphrase
 
 
@@ -245,6 +259,61 @@ def restore(backup_id: int, data: RestoreIn, session: Session = Depends(get_sess
     backup_schedule.run_now(ssh_backup.run_ssh_restore, backup_id, data.filename, target,
                             data.run_commands and data.target == "original", data.host_id, data.passphrase)
     return {"status": "started", "target": target}
+
+
+# ── The proxy as a Docker container ────────────────────────────────────────────
+
+@router.get("/proxy-copy")
+def proxy_copy_status():
+    here = proxy_copy.current()
+    return {"copy": here, "running": bool(here) and backup_engine.is_running(KIND, here["backup_id"])}
+
+
+@router.post("/{backup_id}/check-contents")
+def check_contents(backup_id: int, session: Session = Depends(get_session)):
+    """Download the newest archive and report what's in it."""
+    newest = next(iter(archives(backup_id, session)), None)
+    if not newest:
+        raise HTTPException(status_code=404, detail="There are no archives of this backup yet")
+    if backup_engine.is_running(KIND, backup_id):
+        raise HTTPException(status_code=409, detail="This backup is busy")
+    backup_schedule.run_now(proxy_copy.check, backup_id, newest["name"])
+    return {"status": "started"}
+
+
+@router.post("/{backup_id}/proxy-copy")
+def deploy_proxy_copy(backup_id: int, data: ProxyCopyIn, session: Session = Depends(get_session)):
+    """Run a backup of Nginx Proxy Manager as a container on any environment Portainer manages."""
+    _get(session, SshBackup, backup_id, "Machine backup")
+    if not _ARCHIVE.match(data.filename):
+        raise HTTPException(status_code=422, detail="Invalid archive name")
+    version = (data.version or "").strip().removeprefix("v") or None
+    if version and not proxy_copy.VERSION.match(version):
+        raise HTTPException(status_code=422, detail="Write the version as three numbers, like 2.12.6")
+    ports = {"http": data.http_port, "https": data.https_port, "admin": data.admin_port}
+    if len(set(ports.values())) != 3:
+        raise HTTPException(status_code=422, detail="The three ports must be different")
+    _check_connection(data.connection)
+    here = proxy_copy.current()
+    if here and (here["connection"], here["endpoint_id"]) != (data.connection, data.endpoint_id):
+        # Only one is remembered, and a forgotten copy would keep the certificates' keys on that host
+        raise HTTPException(status_code=409, detail=f"There is already a copy at {here['url']}. Remove it first")
+    if backup_engine.is_running(KIND, backup_id):
+        raise HTTPException(status_code=409, detail="This backup is busy")
+    backup_schedule.run_now(proxy_copy.deploy, backup_id, data.filename, data.connection, data.endpoint_id,
+                            data.endpoint_name, ports, data.replace, version, data.passphrase)
+    return {"status": "started"}
+
+
+@router.post("/proxy-copy/remove")
+def remove_proxy_copy():
+    here = proxy_copy.current()
+    if not here:
+        raise HTTPException(status_code=404, detail="There is no copy of the proxy")
+    if backup_engine.is_running(KIND, here["backup_id"]):
+        raise HTTPException(status_code=409, detail="It's busy right now. Try again when it finishes")
+    backup_schedule.run_now(proxy_copy.remove)
+    return {"status": "started"}
 
 
 # ── Profiles ───────────────────────────────────────────────────────────────────

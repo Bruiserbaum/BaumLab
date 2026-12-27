@@ -142,6 +142,7 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   - **Find my proxy** looks on the machine for nginx or Nginx Proxy Manager, however it was installed, and fills in what to back up. It changes nothing there and sends back only paths and names
   - **Check paths** confirms each path exists and shows its size before you save. A path that is a link is backed up together with what it points to
   - **Encrypted** with the recovery passphrase before upload (on for new backups; edit older ones to turn it on), opened again to check, and stored next to `open-kit.py`, which opens it without BaumLab. Each archive has a `RESTORE.md` for restoring by hand
+  - **Check contents** downloads the newest archive, reads it through, and for Nginx Proxy Manager reports the database, proxy hosts and certificates in it
   - optional commands run before and after (e.g. stop / start a service)
   - optionally saves system info (OS, installed packages, enabled services, crontab, network, disks) for rebuilding the box
   - restore goes into a side folder to compare against, or back over the originals, on the same machine or on a new one that replaces it: see [Rebuilding the reverse proxy](#rebuilding-the-reverse-proxy)
@@ -440,6 +441,13 @@ For a proxy on its own machine (nginx, or Nginx Proxy Manager installed without 
 5. If the old proxy is gone, give the new machine its address. If this was only a test, turn the new machine off: two copies would both try to renew the certificates.
 
 While the proxy is down, open BaumLab by its own address and port.
+
+**As a Docker container:** for Nginx Proxy Manager, **Deploy as Docker** next to the backup runs it as the official container, in the version that was backed up, on any Docker host Portainer manages. No machine needs setting up first. It uses ports 8080, 8443 and 8181 unless you change them, so it can run as a test while the real proxy keeps all traffic:
+
+- Test a site with `curl -I --resolve app.example.com:8443:HOST_IP https://app.example.com:8443`
+- To replace a proxy that died, use ports 80, 443 and 81, and point your router's port forwards and local DNS at that host
+- It holds the certificates' private keys and would also try to renew the certificates, so press **Remove** when a test is done. That deletes its volumes too
+- It works for Nginx Proxy Manager with or without Docker, with SQLite or a MariaDB container (which is then started next to it). Backups of plain nginx can't be deployed this way
 
 ---
 

@@ -399,6 +399,83 @@ function RestoreMachine({ api, backup, hosts, onClose, notify }) {
   )
 }
 
+/** Whether a backup looks like Nginx Proxy Manager, whose files its official Docker image can run on. */
+const isNpm = (b, profiles) => b.paths.some(p => p === '/data' || /npm|proxy/i.test(p)) || /docker stop .*(npm|proxy)/i.test(b.pre_command || '')
+  || b.profiles.some(e => profiles.find(p => p.id === e.profile_id)?.key?.startsWith('nginx-proxy-manager'))
+
+function DeployProxy({ api, backup, current, onClose, notify }) {
+  const [archives, setArchives] = useState(null)
+  const [sources, setSources] = useState(null)
+  const [error, setError] = useState('')
+  const [form, setForm] = useState({ filename: '', host: '', http_port: 8080, https_port: 8443, admin_port: 8181,
+                                     replace: !!current, version: '', passphrase: '' })
+  const set = patch => setForm(f => ({ ...f, ...patch }))
+
+  useEffect(() => {
+    apiJson(api, `${SSH_API}/${backup.id}/archives`).then(list => { setArchives(list); set({ filename: list[0]?.name ?? '' }) }).catch(e => setError(e.message))
+    apiJson(api, `${API}/kits/sources`).then(setSources).catch(e => setError(e.message))
+  }, [])
+  const hosts = (sources ?? []).flatMap(s => s.endpoints.map(ep => ({ connection: s.connection, ...ep })))
+
+  async function submit(e) {
+    e.preventDefault()
+    const h = hosts[+form.host]
+    try {
+      await apiJson(api, `${SSH_API}/${backup.id}/proxy-copy`, { method: 'POST', body: JSON.stringify({
+        filename: form.filename, connection: h.connection, endpoint_id: h.id, endpoint_name: h.name,
+        http_port: +form.http_port, https_port: +form.https_port, admin_port: +form.admin_port,
+        replace: form.replace, version: form.version || null, passphrase: form.passphrase || null }) })
+      notify({ ok: true, text: 'Deploying the proxy as a container. Follow it in History' })
+      onClose()
+    } catch (err) { setError(err.message) }
+  }
+
+  const port = (key, label) => (
+    <Field label={label}><input type="number" min={1} max={65535} required value={form[key]} style={{ width: 100 }} onChange={e => set({ [key]: e.target.value })} /></Field>
+  )
+  return (
+    <Modal title={`Deploy ${backup.name} as Docker`} onClose={onClose}>
+      <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--text-muted)' }}>
+        Runs this backup as the official Nginx Proxy Manager container on a Docker host. The real proxy isn't touched and keeps
+        all traffic. The container holds your certificates' private keys and would also try to renew the certificates, so remove
+        it when you're done testing.
+      </p>
+      {error && <div style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{error}</div>}
+      <form onSubmit={submit}>
+        <Field label="Backup">
+          <select required value={form.filename} onChange={e => set({ filename: e.target.value })}>
+            {!archives && <option value="">Looking…</option>}
+            {archives?.length === 0 && <option value="">No archives yet: run the backup first</option>}
+            {archives?.map(a => <option key={a.name} value={a.name}>{fullDate(a.modified)} ({fmtBytes(a.size)})</option>)}
+          </select>
+        </Field>
+        <Field label="Docker host">
+          <select required value={form.host} onChange={e => set({ host: e.target.value })}>
+            <option value="">{sources ? '— choose —' : 'Looking…'}</option>
+            {hosts.map((h, i) => <option key={i} value={i}>{h.connection} / {h.name}</option>)}
+          </select>
+        </Field>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {port('http_port', 'HTTP port')}{port('https_port', 'HTTPS port')}{port('admin_port', 'Admin page port')}
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', margin: '-4px 0 10px' }}>To replace a proxy that died, use 80, 443 and 81.</div>
+        <Field label="Version" hint="blank = the version that was backed up">
+          <input value={form.version} placeholder="like 2.12.6" style={{ width: 120 }} onChange={e => set({ version: e.target.value })} />
+        </Field>
+        {form.filename.endsWith('.enc') && (
+          <Field label="Passphrase" hint="only if this backup was made with an older recovery passphrase">
+            <input type="password" autoComplete="new-password" value={form.passphrase} onChange={e => set({ passphrase: e.target.value })} />
+          </Field>
+        )}
+        <label style={{ display: 'flex', gap: 6, fontSize: 13, marginBottom: 10 }}>
+          <input type="checkbox" checked={form.replace} onChange={e => set({ replace: e.target.checked })} /> Replace a copy that's already on that host
+        </label>
+        <button type="submit" disabled={!form.filename || form.host === ''}>Deploy</button>
+      </form>
+    </Modal>
+  )
+}
+
 export default function Machines({ api, destinations, services, notify, openRun }) {
   const [backups, setBackups] = useState([])
   const [hosts, setHosts] = useState([])
@@ -407,9 +484,12 @@ export default function Machines({ api, destinations, services, notify, openRun 
   const [view, setView] = useState('backups')     // backups | profiles
   const [editing, setEditing] = useState(null)
   const [restoring, setRestoring] = useState(null)
+  const [deploying, setDeploying] = useState(null)
+  const [proxyCopy, setProxyCopy] = useState(null)   // {copy, running}
 
   async function load() {
     try { setBackups(await apiJson(api, SSH_API)) } catch (e) { notify({ ok: false, text: e.message }) }
+    apiJson(api, `${SSH_API}/proxy-copy`).then(setProxyCopy).catch(() => {})
   }
   useEffect(() => {
     load()
@@ -432,6 +512,23 @@ export default function Machines({ api, destinations, services, notify, openRun 
     if (!confirm(`Delete machine backup ${b.name}? Archives already uploaded are kept.`)) return
     await apiJson(api, `${SSH_API}/${b.id}`, { method: 'DELETE' }).catch(e => notify({ ok: false, text: e.message }))
     load()
+  }
+
+  async function checkContents(b) {
+    try {
+      await apiJson(api, `${SSH_API}/${b.id}/check-contents`, { method: 'POST' })
+      notify({ ok: true, text: `Checking the newest archive of ${b.name}. The result is the top line here` })
+      setTimeout(() => openRun({ kind: 'ssh', id: b.id }), 1500)
+    } catch (e) { notify({ ok: false, text: e.message }) }
+  }
+
+  async function removeCopy() {
+    if (!confirm(`Remove the Docker copy of the proxy at ${proxyCopy.copy.url}? Its settings and certificates are deleted there. The real proxy and your backups aren't affected.`)) return
+    try {
+      await apiJson(api, `${SSH_API}/proxy-copy/remove`, { method: 'POST' })
+      notify({ ok: true, text: 'Removing the copy. Result in History' })
+      setTimeout(load, 3000)
+    } catch (e) { notify({ ok: false, text: e.message }) }
   }
 
   const destName = id => destinations.find(d => d.id === id)?.name ?? '—'
@@ -462,6 +559,15 @@ export default function Machines({ api, destinations, services, notify, openRun 
         </div>
       )}
 
+      {proxyCopy?.copy && (
+        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 13 }}>
+          <span><b style={{ color: 'var(--text)' }}>Docker copy of the proxy</b> on {proxyCopy.copy.endpoint_name}:{' '}
+            <a href={proxyCopy.copy.url} target="_blank" rel="noreferrer">admin page</a>, sites on ports {proxyCopy.copy.ports.http} and {proxyCopy.copy.ports.https}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }} title={proxyCopy.copy.archive}>deployed {ago(proxyCopy.copy.deployed_at)}</span>
+          <button className="secondary" style={{ marginLeft: 'auto' }} disabled={proxyCopy.running} onClick={removeCopy}>Remove</button>
+        </div>
+      )}
+
       {backups.length === 0 && !editing && (
         <div className="card" style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: 13 }}>
           No machine backups yet. Add the machine on the <Link to="/terminal">Terminal</Link> page, then create a backup here.
@@ -488,9 +594,11 @@ export default function Machines({ api, destinations, services, notify, openRun 
                 <td style={{ fontSize: 12 }} title={fullDate(b.last_success_at)}>{ago(b.last_success_at)}</td>
                 <td style={{ fontSize: 12 }}>{b.enabled && b.schedule_cron ? ago(b.next_run) : '—'}</td>
                 <td>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', whiteSpace: 'nowrap', minWidth: 250 }}>
                     <button className="secondary" disabled={b.running} onClick={() => runNow(b)}>▶ Run</button>
                     <button className="secondary" onClick={() => setRestoring(b)}>Restore</button>
+                    <button className="secondary" disabled={b.running || !b.last_success_at} title="Download the newest archive and report what's in it" onClick={() => checkContents(b)}>Check contents</button>
+                    {isNpm(b, profiles) && <button className="secondary" disabled={b.running} title="Run this backup as a container on a Docker host" onClick={() => setDeploying(b)}>Deploy as Docker</button>}
                     <button className="secondary" onClick={() => openRun({ kind: 'ssh', id: b.id })}>History</button>
                     <button className="secondary" onClick={() => setEditing(b)}>✎</button>
                     <button className="secondary" style={{ color: 'var(--red)' }} onClick={() => remove(b)}>✕</button>
@@ -501,6 +609,7 @@ export default function Machines({ api, destinations, services, notify, openRun 
           </tbody>
         </table>
       )}
+      {deploying && <DeployProxy api={api} backup={deploying} current={proxyCopy?.copy} notify={notify} onClose={() => { setDeploying(null); setTimeout(load, 2000) }} />}
       {restoring && <RestoreMachine api={api} backup={restoring} hosts={hosts} notify={notify} onClose={() => { setRestoring(null); load() }} />}
     </div>
   )

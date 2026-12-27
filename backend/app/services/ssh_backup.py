@@ -56,7 +56,10 @@ SYSTEM_INFO = {
     # What a rebuilt proxy has to match: versions, and the certbot DNS plugins wildcard certificates renew with
     "proxy.txt": "for n in nginx /usr/local/openresty/nginx/sbin/nginx; do command -v $n >/dev/null 2>&1 && $n -v 2>&1; done; "
                  "[ -f /app/package.json ] && echo \"Nginx Proxy Manager $(sed -n 's/.*\"version\": *\"\\([^\"]*\\)\".*/\\1/p' /app/package.json | head -1)\"; "
-                 "for p in /opt/certbot/bin/pip pip3; do command -v $p >/dev/null 2>&1 && $p list 2>/dev/null | grep -i certbot && break; done",
+                 "for p in /opt/certbot/bin/pip pip3; do command -v $p >/dev/null 2>&1 && $p list 2>/dev/null | grep -i certbot && break; done; "
+                 # Only this one variable: a container's environment can hold passwords
+                 "for c in $(docker ps -aq 2>/dev/null); do docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' $c | "
+                 "sed -n 's/^NPM_BUILD_VERSION=/Nginx Proxy Manager /p'; done",
     "docker.txt": "docker ps -a --format '{{.Names}}\\t{{.Image}}\\t{{.Status}}' 2>/dev/null",
 }
 
@@ -302,7 +305,8 @@ async def _backup(job: SshBackup, plan: dict, tmp_dir: str, run: _Run) -> dict:
             os.makedirs(sysdir)
             for fname, cmd in SYSTEM_INFO.items():
                 try:
-                    r = await m.run(cmd, as_root=False, timeout=60)
+                    # Docker usually only answers root
+                    r = await m.run(cmd, as_root=fname in ("docker.txt", "proxy.txt"), timeout=60)
                     if (r.stdout or "").strip():
                         with open(os.path.join(sysdir, fname), "w") as fh:
                             fh.write(r.stdout)
