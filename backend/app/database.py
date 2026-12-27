@@ -74,6 +74,7 @@ def migrate_db():
         "ALTER TABLE recoverykit ADD COLUMN last_verify_status TEXT",
         "ALTER TABLE recoverykit ADD COLUMN last_verify_message TEXT",
         "ALTER TABLE sshbackup ADD COLUMN profiles TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE sshbackup ADD COLUMN encrypt BOOLEAN NOT NULL DEFAULT 0",
         "ALTER TABLE monitortarget ADD COLUMN public BOOLEAN NOT NULL DEFAULT 1",
         "ALTER TABLE monitortarget ADD COLUMN external_port INTEGER",
         # Bumped on password / 2FA changes so older login tokens stop working

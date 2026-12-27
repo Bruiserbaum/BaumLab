@@ -129,6 +129,7 @@ class SshBackup(SQLModel, table=True):
     pre_command: Optional[str] = None           # run before archiving; a failure aborts the backup
     post_command: Optional[str] = None          # always run afterwards when pre_command ran
     system_info: bool = True                    # also save OS release, packages, enabled services, crontab…
+    encrypt: bool = False                       # seal the archive with the recovery passphrase (off only on older backups)
     destination_id: int = Field(foreign_key="backupdestination.id")
     schedule_cron: Optional[str] = "15 3 * * *"
     retention_days: int = 30

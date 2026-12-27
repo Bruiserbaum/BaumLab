@@ -49,6 +49,16 @@ case "$h" in *:[0-9]*) port=${h##*:};; esac
 MYSQL_PWD=$(g DB_PASSWORD) mysqldump --single-transaction --quick --no-tablespaces -h "${host:-localhost}" -P "$port" -u "$(g DB_USER)" "$(g DB_NAME)"
 """
 
+# A consistent copy of NPM's live database: a plain file copy could catch it halfway through a write.
+_NPM_DB = r"""[ -f /data/database.sqlite ] || { echo "no /data/database.sqlite (is NPM using MySQL?)" >&2; exit 1; }
+t=$(mktemp) && python3 -c 'import sqlite3, sys
+src, dst = sqlite3.connect("file:/data/database.sqlite?mode=ro", uri=True), sqlite3.connect(sys.argv[1])
+src.backup(dst)
+ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+sys.exit(0 if ok == "ok" else "the database is damaged: " + ok)' "$t" && cat "$t"
+r=$?; rm -f "$t"; exit $r
+"""
+
 BUILTINS = [
     {"key": "nginx", "name": "nginx (reverse proxy / web server)",
      "description": "Site configs and TLS certificates. Safe to copy while nginx runs.",
@@ -62,6 +72,14 @@ BUILTINS = [
      "pre_command": "cd {{npm_dir}} && " + _COMPOSE.format(verb="stop"),
      "post_command": "cd {{npm_dir}} && " + _COMPOSE.format(verb="start"),
      "after_restore": "cd {{npm_dir}} && " + _COMPOSE.format(verb="up -d")},
+    {"key": "nginx-proxy-manager-native", "name": "Nginx Proxy Manager (installed without Docker)",
+     "description": "NPM running straight on the machine or in an LXC container: its database, proxy hosts, access lists and "
+                    "certificates. Nothing is stopped. To rebuild, install NPM the same way on the new machine, then restore.",
+     "paths": ["/data", "/etc/letsencrypt"],
+     "excludes": ["data/logs/*"],
+     "dumps": [{"name": "npm-database.sqlite", "command": _NPM_DB,
+                "restore_hint": "only needed if /data/database.sqlite is damaged: systemctl stop npm, copy it there, systemctl start npm"}],
+     "after_restore": "systemctl restart npm && systemctl restart openresty"},
     {"key": "wordpress", "name": "WordPress",
      "description": "The site folder (themes, plugins, uploads, wp-config.php) and a database dump. "
                     "Database login is read from wp-config.php — needs mysqldump on the machine.",
