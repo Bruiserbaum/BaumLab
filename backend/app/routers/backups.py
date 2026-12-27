@@ -15,7 +15,7 @@ from ..models.service import Service
 from ..models.user import User
 from ..models.vault import VaultAudit, VaultEntry
 from ..services import backup_docker as dk
-from ..services import backup_engine, backup_import, baumlab_kit, backup_schedule, vault, vault_backup
+from ..services import backup_engine, backup_import, baumlab_kit, backup_schedule, unifi_backup, vault, vault_backup
 from ..services import backup_storage as st
 from ..services.auth import get_current_user, require_admin
 from ..services.config_service import encrypt
@@ -98,7 +98,8 @@ def _dest_dict(d: BackupDestination, session: Session) -> dict:
            len(session.exec(select(RecoveryKit).where(RecoveryKit.destination_id == d.id)).all()) + \
            len(session.exec(select(SshBackup).where(SshBackup.destination_id == d.id)).all()) + \
            (1 if vault_backup.settings().get("destination_id") == d.id else 0) + \
-           (1 if baumlab_kit.settings().get("destination_id") == d.id else 0)
+           (1 if baumlab_kit.settings().get("destination_id") == d.id else 0) + \
+           (1 if unifi_backup.settings().get("destination_id") == d.id else 0)
     cfg = st.dest_config(d)
     entry = session.get(VaultEntry, int(cfg["credential_id"])) if cfg.get("credential_id") else None
     return {"id": d.id, "name": d.name, "type": d.type, "config": st.redact(cfg), "used_by": used,
