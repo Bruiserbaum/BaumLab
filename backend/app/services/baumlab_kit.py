@@ -144,6 +144,14 @@ def _published(container, port: str) -> Optional[str]:
     return None
 
 
+def own_project() -> Optional[str]:
+    """The compose project BaumLab itself runs in, or None when Docker can't be asked."""
+    try:
+        return dk._client().containers.get(socket.gethostname()).labels.get("com.docker.compose.project")
+    except Exception:
+        return None
+
+
 def _host_settings(run: _Run) -> tuple[dict, Optional[str]]:
     """(ports and folders set for this stack, compose project name) from BaumLab's own containers."""
     out: dict = {}
@@ -174,8 +182,8 @@ def _host_settings(run: _Run) -> tuple[dict, Optional[str]]:
         return out, None
 
 
-def _portainer_stack(project: Optional[str]) -> dict:
-    """{commit, file} of BaumLab's stack if one of the Portainer connections deployed it from Git."""
+def portainer_stack(project: Optional[str]) -> dict:
+    """{commit, ref, file} of BaumLab's stack if one of the Portainer connections deployed it from Git."""
     repo = updater.get_config()["repo"].lower()
     preferred = updater.get_config()["portainer_connection"]
     connections = read_config().get("portainer", {}).get("connections", [])
@@ -189,10 +197,10 @@ def _portainer_stack(project: Optional[str]) -> dict:
                     url = (git.get("URL") or "").lower().removesuffix(".git")
                     if s.get("Name") == project and url.endswith("/" + repo):
                         text = c.get(f"/api/stacks/{s['Id']}/file").raise_for_status().json().get("StackFileContent")
-                        return {"commit": git.get("ConfigHash") or None, "file": text}
+                        return {"commit": git.get("ConfigHash") or None, "ref": git.get("ReferenceName") or None, "file": text}
         except Exception as e:
             print(f"BaumLab kit: couldn't look for the stack on Portainer '{conn.get('name')}': {e}")
-    return {"commit": None, "file": None}
+    return {"commit": None, "ref": None, "file": None}
 
 
 _PLAIN = re.compile(r"[A-Za-z0-9_./:@%+=,~-]*")
@@ -227,13 +235,18 @@ def _opens(fernet, token: str) -> bool:
         return False
 
 
+def read_env(root: str) -> dict:
+    """The stack's environment as an unpacked kit holds it."""
+    return dict(line.rstrip("\n").split("=", 1) for line in open(os.path.join(root, "portainer.env")) if "=" in line)
+
+
 def check_kit(root: str) -> tuple[str, list[str]]:
     """(summary, warnings) for an unpacked kit. Raises if BaumLab couldn't be brought back from it.
     The kit is checked against the keys *in the kit*, since those are what a restored BaumLab will have."""
     manifest = json.load(open(os.path.join(root, "manifest.json")))
     if manifest.get("format") != FORMAT:
         raise RuntimeError("That isn't a kit of BaumLab itself")
-    env = dict(line.rstrip("\n").split("=", 1) for line in open(os.path.join(root, "portainer.env")) if "=" in line)
+    env = read_env(root)
 
     db = sqlite3.connect(os.path.join(root, "data", "baumlab.db"))
     try:
@@ -323,7 +336,7 @@ def _build(run: _Run, work_dir: str, root: str) -> str:
     with open(os.path.join(tree, "portainer.env"), "w") as fh:
         fh.writelines(f"{k}={v}\n" for k, v in env.items())
 
-    stack = _portainer_stack(project)
+    stack = portainer_stack(project)
     if stack["file"]:
         os.makedirs(os.path.join(tree, "stack"))
         with open(os.path.join(tree, "stack", "docker-compose.yml"), "w") as fh:

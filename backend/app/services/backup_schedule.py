@@ -99,8 +99,7 @@ def next_run(kind: str, target_id: int) -> Optional[str]:
 def run_now(func, *args):
     """Run a backup/restore once, immediately, in the scheduler's thread pool."""
     if config_service.PAUSED:
-        raise HTTPException(status_code=409, detail="This copy of BaumLab is paused, so it runs no backups or restores. "
-                                                    "Remove BAUMLAB_PAUSED from its environment to use it for real.")
+        raise HTTPException(status_code=409, detail="This copy of BaumLab is paused, so it runs no backups or restores.")
     _scheduler.add_job(func, args=list(args), misfire_grace_time=None)
 
 

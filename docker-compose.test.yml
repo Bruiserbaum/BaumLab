@@ -1,0 +1,48 @@
+# A paused test copy of BaumLab, deployed from Backups → Recovery kits → BaumLab itself → Deploy a test copy.
+# BaumLab creates and fills the two volumes from a kit first, so this file isn't meant to be started by hand.
+#
+# Always paused: it runs no backups, checks, alerts or syncs. It also gets less than the real one: no Docker
+# socket, no OpenVAS, no syslog or mail relay ports.
+
+services:
+  api:
+    build: ./backend
+    pull_policy: build
+    restart: unless-stopped
+    # The keys come from a file in the config volume, so Portainer never sees them and nothing re-reads their
+    # quoting. The rest is the image's own command.
+    command:
+      - sh
+      - -c
+      - set -a; . /app/config/test-copy.env; set +a; exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 20
+    environment:
+      - DATABASE_URL=sqlite:///./data/baumlab.db
+      - CONFIG_PATH=/app/config/config.yaml
+      - BAUMLAB_PAUSED=true
+    volumes:
+      - data:/app/data
+      - config:/app/config
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    build: ./frontend
+    pull_policy: build
+    restart: unless-stopped
+    ports:
+      - "${UI_PORT:-3100}:80"
+    depends_on:
+      - api
+    logging: *logging
+
+# external: deploying fails if they're missing, instead of starting an empty BaumLab
+volumes:
+  data:
+    external: true
+    name: baumlab-test-data
+  config:
+    external: true
+    name: baumlab-test-config

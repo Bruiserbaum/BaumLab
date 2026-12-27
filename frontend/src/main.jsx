@@ -149,7 +149,7 @@ function App() {
           {paused && (
             <div className="card" style={{ borderColor: 'var(--yellow)', fontSize: 13 }}>
               <b style={{ color: 'var(--yellow)' }}>Paused copy.</b> This BaumLab was restored to try a recovery kit. It runs no
-              backups, checks, alerts or syncs, but anything you change by hand on your servers is real.
+              backups, checks, alerts or syncs, but its Terminal, Files and Docker pages reach your real machines: what you do there is real.
             </div>
           )}
           <PageBoundary>
