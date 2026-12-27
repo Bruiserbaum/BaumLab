@@ -127,7 +127,7 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   - **one-click restore** to any Portainer environment: recreate volumes and folders, copy the data back, deploy the stack with its environment, and load the databases from their dumps while the rest of the stack is stopped. An import that isn't complete fails the restore and leaves the other containers stopped
   - **Hardened**: dumps are retried and checked for their end marker; if one still fails, the service is stopped and its files copied cold instead, then started again (databases first) and watched until it's running and healthy — with a critical alert if it doesn't come back. Every copy is re-read to catch truncation, scratch space is checked before and during the run, the packed kit is re-read before upload, the uploaded size is confirmed at the destination, and old kits are only pruned after a complete one is stored
   - **Weekly verification** (and a Verify button): the newest kit is downloaded and checked end to end — archive integrity, every data copy and dump, the compose file, and that the current passphrase still opens its secrets
-- **BaumLab's own recovery kit**: BaumLab itself (database, vault, settings, icons and the stack's keys), encrypted with the recovery passphrase, on a schedule to any destination. Each kit is opened again and checked before upload, and the newest is checked weekly. It is restored with a script, so it needs no running BaumLab: see [Recovering BaumLab](#recovering-baumlab)
+- **BaumLab's own recovery kit**: BaumLab itself (database, vault, settings, icons and the stack's keys), encrypted with the recovery passphrase, on a schedule to any destination. Each kit is opened again and checked before upload, and the newest is checked weekly. It is restored with a script, so it needs no running BaumLab, and any kit can be deployed as a paused **test copy** on another Docker host with one click: see [Recovering BaumLab](#recovering-baumlab)
 - **Container jobs**: archive Docker volumes and bind mounts, optional PostgreSQL / MySQL dump, optionally stop containers for a consistent copy (restarted before the upload), cron schedules and retention
 - **Stack backups** for disaster recovery: a compose project's named volumes, its environment (encrypted) and the repo it deploys from
 - **Machine backups over SSH**, for machines with no Docker or Portainer (a dedicated nginx proxy, a Pi, a VPS):
@@ -410,6 +410,12 @@ It asks for the passphrase, puts the data, settings and `.env` in place, switche
 | `--data`, `--config` | Use other folders than before |
 | `--replace` | Rename existing BaumLab files instead of refusing to touch them |
 | `--latest` | Use the clone's version rather than the kit's |
+
+**Test copy from inside BaumLab:** under *Kits and how to restore*, press **Deploy test copy** next to a kit and pick another Docker host that Portainer manages. BaumLab copies the kit there and Portainer builds it from Git (`docker-compose.test.yml`). The copy:
+
+- is always paused, and has no Docker socket, OpenVAS, syslog or mail relay port
+- takes your BaumLab username and password; Authentik sign-in is off in it
+- holds every credential BaumLab has, and its Terminal, Files and Docker pages reach your real machines: a command, an upload or a stopped container there is real. Use **Remove** when you're done: it deletes the copy's volumes too
 
 **Not in the kit:** Syslog lines, the mail relay's stored messages, and OpenVAS's data. OpenVAS downloads its feeds again and BaumLab sets its password again, but its scan tasks and results are lost.
 

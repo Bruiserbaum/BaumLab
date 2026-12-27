@@ -109,7 +109,7 @@ export function RunLog({ api, runId, onClose }) {
   useEffect(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight }, [run])
 
   return (
-    <Modal title={run ? `${run.run_type === 'restore' ? 'Restore' : 'Backup'}: ${run.name}` : 'Run'} onClose={onClose}>
+    <Modal title={run ? `${{ restore: 'Restore', verify: 'Check', remove: 'Remove' }[run.run_type] ?? 'Backup'}: ${run.name}` : 'Run'} onClose={onClose}>
       {run && (
         <>
           <div style={{ display: 'flex', gap: 12, fontSize: 12, color: 'var(--text-muted)', marginBottom: 8, flexWrap: 'wrap' }}>
