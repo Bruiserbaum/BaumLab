@@ -17,6 +17,7 @@ import CertificatesPage from './pages/CertificatesPage'
 import LaunchpadPage from './pages/LaunchpadPage'
 import HomePage from './pages/HomePage'
 import TerminalPage from './pages/TerminalPage'
+import FilesPage from './pages/FilesPage'
 import HealthPage from './pages/HealthPage'
 import NetworkMapPage from './pages/NetworkMapPage'
 import UsersPage from './pages/UsersPage'
@@ -107,6 +108,7 @@ function App() {
 
           <div className="nav-section">Tools</div>
           {isAdmin && <NavLink to="/terminal">Terminal</NavLink>}
+          {isAdmin && <NavLink to="/files">Files</NavLink>}
           <NavLink to="/tools">Tools</NavLink>
           <NavLink to="/repos">Repositories</NavLink>
           <NavLink to="/downloads">Downloads</NavLink>
@@ -164,6 +166,7 @@ function App() {
             <Route path="/vault" element={<VaultPage />} />
             <Route path="/tools" element={<ToolsPage />} />
             <Route path="/terminal" element={<TerminalPage />} />
+            <Route path="/files" element={<FilesPage />} />
             <Route path="/health" element={<HealthPage />} />
             <Route path="/repos" element={<ReposPage />} />
             <Route path="/backups" element={<BackupsPage />} />

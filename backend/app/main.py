@@ -23,7 +23,7 @@ from .routers import certs as certs_router, dashboard as dashboard_router
 from .routers import icons as icons_router, launchpad as launchpad_router, terminal as terminal_router
 from .routers import system as system_router, mail_relay as mail_relay_router, racks as racks_router
 from .routers import portainer_stacks as portainer_stacks_router, ssh_backups as ssh_backups_router, nmap as nmap_router
-from .routers import downloads as downloads_router
+from .routers import downloads as downloads_router, files as files_router
 from .services import git_sync, updater, repo_tracker, backup_schedule, alerts, certs, integrity, log_collector, openvas_setup
 from .services import mail_relay
 from .services import ssh_profiles, nmap_runner, housekeeping, sysinfo
@@ -33,7 +33,7 @@ from .services.syslog_listener import start_syslog_listener
 from .routers.portainer import _poll_all
 from .routers.scan import _upsert_devices
 
-APP_VERSION = "1.26.0"  # bump this on every release (minor bump for every merged branch)
+APP_VERSION = "1.27.0"  # bump this on every release (minor bump for every merged branch)
 
 scheduler = AsyncIOScheduler()
 
@@ -357,6 +357,8 @@ app.include_router(launchpad_router.router)
 app.include_router(launchpad_router.public_router)
 app.include_router(terminal_router.router)
 app.include_router(terminal_router.ws_router)
+app.include_router(files_router.router)
+app.include_router(files_router.download_router)
 app.include_router(system_router.router)
 app.include_router(mail_relay_router.router)
 app.include_router(racks_router.router)

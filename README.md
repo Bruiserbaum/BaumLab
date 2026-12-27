@@ -163,6 +163,12 @@ A self-hosted home lab monitoring, mapping, and security dashboard. Discover eve
   proxy_send_timeout 3700s;
   ```
 
+### Files (SSH file explorer)
+- **Browse any Terminal host's files**: pick a machine, click through its folders or type a path. You see exactly what that SSH login can see (no sudo).
+- **Download** a file, or **upload** files into the open folder with the button or by dragging them in (up to 2 GB each). Uploads appear under their real name only once complete, and replacing a file asks first and keeps its permissions.
+- There is no delete, rename or edit. Admin-only, locked with the vault, same pinned host keys as the Terminal. Every download and upload is written to the Syslog activity log with its path and who did it.
+- The machine must offer **SFTP** (most do). A proxy in front of BaumLab may have a lower upload limit of its own (`client_max_body_size` in nginx).
+
 ### Launchpad
 - **Links page built from the Services inventory**: tiles grouped by category with icons and live up/down dots, so it never drifts from what you actually run. Hidden or decommissioned services drop off automatically.
 - **Bookmarks** for links that aren't services (router UI, cloud consoles, docs)
@@ -471,6 +477,7 @@ Full interactive docs available at `http://localhost:8100/docs` when running.
 | `GET /api/unifi/devices` | UniFi network devices |
 | `GET /api/vuln-scan/tasks` | List OpenVAS scan tasks |
 | `POST /api/vuln-scan/start` | Launch a vulnerability scan |
+| `POST /api/files/sessions` | Open a file explorer connection to an SSH host (admin) |
 | `GET /api/settings` | Get current settings (admin) |
 | `GET /api/users` | User management (admin) |
 

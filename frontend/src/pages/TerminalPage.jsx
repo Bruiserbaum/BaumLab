@@ -3,7 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useApi, useAuth } from '../auth'
 
 const API = '/api/terminal'
@@ -461,6 +461,7 @@ export default function TerminalPage() {
               </div>
               <div style={{ display: 'flex', gap: 4, marginTop: 6 }}>
                 <button className="secondary" style={{ fontSize: 11, padding: '1px 8px' }} onClick={() => test(h)}>Test</button>
+                <Link to={`/files?host=${h.id}`}><button className="secondary" style={{ fontSize: 11, padding: '1px 8px' }}>Files</button></Link>
                 <button className="secondary" style={{ fontSize: 11, padding: '1px 8px' }} onClick={() => setEditing(h)}>Edit</button>
                 <button className="secondary" style={{ fontSize: 11, padding: '1px 8px', color: 'var(--red)' }} onClick={() => remove(h)}>✕</button>
                 {!h.has_secret && <span className="badge badge-yellow" style={{ marginLeft: 'auto' }}>no login</span>}
